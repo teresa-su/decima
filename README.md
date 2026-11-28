@@ -1,8 +1,10 @@
 # DECIMA
 
-Decima is the Roman Fate who measures the thread of life. DECIMA is also Distance, Extinction and Chronometry via Isochrone Modelling via Amortised Inference.
+<img src="logo.png" alt="Project Logo" width="300">
 
-It infers a star's **age**, distance and extinction, together with its initial [Fe/H], [α/Fe] and evolutionary stage, from spectroscopic T_eff and [Fe/H] (and [α/Fe]), a Gaia parallax, and Gaia and 2MASS photometry. Neural posterior estimation on MIST isochrones, then importance sampling over every band and the exact parallax likelihood ([how it works](docs/explanation/method.md)).
+Decima is the Roman Fate who measures the thread of life. DECIMA is also Distance, Extinction and Chronometry via Isochrone Modelling and Amortised Inference.
+
+It infers a star's age, distance and extinction, together with its initial [Fe/H], [α/Fe] and evolutionary stage, from spectroscopic T_eff and [Fe/H] (and [α/Fe]), a Gaia parallax, and Gaia and 2MASS photometry. Neural posterior estimation on MIST isochrones, then importance sampling over every band and the exact parallax likelihood ([how it works](docs/explanation/method.md)).
 
 **Documentation: <https://teresa-su.github.io/decima/>** (or the `docs/` folder). Start with the [tutorial](docs/tutorial.ipynb).
 
