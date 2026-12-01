@@ -1,5 +1,6 @@
 """Static file server with HTTP Range support (for local testing of the site).
-usage: python serve.py SITE_DIR [PORT]   then ssh -L PORT:localhost:PORT linnunrata
+usage: python serve.py SITE_DIR [PORT] [DATA_DIR]   then ssh -L PORT:localhost:PORT <host>
+DATA_DIR (optional) is served at /data/, which is where the page reads its data on localhost.
 """
 import os, re, sys
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -7,6 +8,15 @@ from functools import partial
 
 
 class RangeHandler(SimpleHTTPRequestHandler):
+    data_dir = None
+
+    def translate_path(self, path):
+        if self.data_dir and path.startswith('/data/'):  # one handler per request, so swapping directory is safe
+            d, self.directory = self.directory, self.data_dir
+            try: return super().translate_path(path[5:])
+            finally: self.directory = d
+        return super().translate_path(path)
+
     def send_head(self):
         rng = self.headers.get('Range')
         path = self.translate_path(self.path)
@@ -46,4 +56,5 @@ class RangeHandler(SimpleHTTPRequestHandler):
 
 if __name__ == '__main__':
     site = sys.argv[1]; port = int(sys.argv[2]) if len(sys.argv) > 2 else 8765
+    if len(sys.argv) > 3: RangeHandler.data_dir = os.path.abspath(sys.argv[3])
     ThreadingHTTPServer(('127.0.0.1', port), partial(RangeHandler, directory=site)).serve_forever()

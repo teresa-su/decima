@@ -19,6 +19,8 @@
   --bg: #12151b; --panel: #1a1e26; --ink: #e6e8ec; --muted: #9298a5; --rule: #2e3440;
   --accent: #79a8d8; --hl: #ff7a5c; --plotbg: #151920; }
 * { box-sizing: border-box; }
+.banner { padding: 6px 20px; font-size: 13px; color: var(--ink); background: color-mix(in srgb, var(--hl) 14%, var(--bg)); border-bottom: 1px solid var(--rule); }
+.banner a { color: inherit; }
 body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.45 var(--font-sans); }
 header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 24px; padding: 14px 20px 10px; border-bottom: 1px solid var(--rule); }
 header h1 { font-size: 18px; font-weight: 600; margin: 0; letter-spacing: 0.01em; }
@@ -91,6 +93,7 @@ footer { color: var(--muted); font-size: 12px; padding: 4px 20px 20px; }
   <h1>DECIMA Posterior Explorer</h1>
   <span class="sub" id="subtitle">Ages, distances and extinctions with full posteriors</span>
 </header>
+<div class="banner">Preliminary results. Not for citation or redistribution. Questions: <a href="https://github.com/teresa-su/decima/issues">GitHub issues</a>.</div>
 <div class="controls">
   <label>Dataset <select id="dataset"></select></label>
   <form id="search"><input type="search" id="sid" placeholder="Gaia DR3 source_id" inputmode="numeric" autocomplete="off"> <button>Find</button></form>
@@ -99,6 +102,7 @@ footer { color: var(--muted); font-size: 12px; padding: 4px 20px 20px; }
   <label><input type="checkbox" id="hidefail" checked> hide failed</label>
   <label><input type="checkbox" id="smooth" checked> smooth posteriors</label>
   <label>age axis <select id="ageaxis"><option value="lin">Gyr</option><option value="log">log</option></select></label>
+  <button id="more" hidden></button>
   <span id="status">loading…</span>
 </div>
 <div class="controls" id="filters">

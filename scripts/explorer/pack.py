@@ -8,9 +8,13 @@ records.bin : one fixed-size little-endian record per star (row order = samples.
 cat/<col>.f32, cat/source_id_sorted.i64, cat/perm.u32 : display catalogue + id index
 meta.json : layout and provenance
 
-One dataset per OUT_DIR (site/data/<id>/); make_index.py then lists them for the dataset menu.
+--no-samples packs a run without samples.h5 (summary only): records hold no samples (NQ = 0, n_keep = 0) and the
+page shows no corner plot.
+
+Pipeline: pack.py -> (add_kinematics.py) -> shuffle.py -> make_index.py (see README.md). OUT_DIR is a work directory;
+shuffle.py writes the published copy.
 usage: python pack.py RAW_DIR INPUT_FITS OUT_DIR --cols cols.json --name NAME [--description D] [--extra c1,c2]
-       [--bits 8] [--nmax N]
+       [--bits 8] [--nmax N] [--no-samples]
 cols.json is DECIMA's own column mapping (DECIMA name -> input-table column), so every survey packs the same way.
 """
 import argparse, json, os, time
@@ -73,30 +77,37 @@ def main():
     ap.add_argument('--bits', type=int, default=8, choices=[4, 8])
     ap.add_argument('--nmax', type=int, default=None)
     ap.add_argument('--chunk', type=int, default=10000)
+    ap.add_argument('--no-samples', action='store_true', help='summary.fits only (no samples.h5): no corner plots')
     a = ap.parse_args()
     os.makedirs(os.path.join(a.out, 'cat'), exist_ok=True)
     cmap = json.load(open(a.cols))
     extra = [c for c in a.extra.split(',') if c]
     t0 = time.time()
 
-    h5 = h5py.File(os.path.join(a.raw, 'samples.h5'), 'r')
-    S = h5['samples']
-    qnames = [n.decode() if isinstance(n, bytes) else str(n) for n in h5['quantity_names'][:]]
-    ids = h5['id'][:].astype(np.int64)
-    N, K, _ = S.shape
-    if a.nmax: N = min(N, a.nmax); ids = ids[:N]
-    col = {n: i for i, n in enumerate(qnames)}
-    print('samples', S.shape, qnames, flush=True)
-
-    summ = Table.read(os.path.join(a.raw, 'summary.fits'))[:N]
-    assert np.array_equal(np.asarray(summ['id'], np.int64), ids), 'summary/samples id mismatch'
+    summ = Table.read(os.path.join(a.raw, 'summary.fits'))
+    if a.no_samples:
+        stored, K = [], 0
+        ids = np.asarray(summ['id'], np.int64)
+        N = min(len(ids), a.nmax or len(ids)); ids = ids[:N]; summ = summ[:N]
+    else:
+        stored = STORED
+        h5 = h5py.File(os.path.join(a.raw, 'samples.h5'), 'r')
+        S = h5['samples']
+        qnames = [n.decode() if isinstance(n, bytes) else str(n) for n in h5['quantity_names'][:]]
+        ids = h5['id'][:].astype(np.int64)
+        N, K, _ = S.shape
+        if a.nmax: N = min(N, a.nmax); ids = ids[:N]
+        col = {n: i for i, n in enumerate(qnames)}
+        print('samples', S.shape, qnames, flush=True)
+        summ = summ[:N]
+        assert np.array_equal(np.asarray(summ['id'], np.int64), ids), 'summary/samples id mismatch'
     inp = Table.read(a.inputs)
     sid = np.asarray(inp[cmap['id']], np.int64)
     o = np.argsort(sid); pos = np.searchsorted(sid[o], ids)
     assert np.all(sid[o][np.clip(pos, 0, len(sid) - 1)] == ids), 'ids missing from input table'
     inp = inp[o[pos]]
 
-    names = info_names(extra); NI = len(names); NQ = len(STORED)
+    names = info_names(extra); NI = len(names); NQ = len(stored)
     info = np.full((N, NI), np.nan, np.float32)
     j = 0
     for qn in PCT_Q:
@@ -124,17 +135,18 @@ def main():
     with open(fn, 'wb') as f:
         for s in range(0, N, a.chunk):
             e = min(N, s + a.chunk)
-            x = S[s:e]  # (n, K, 7)
-            st = np.stack([x[..., col['feh_init']], x[..., col['alpha_fe_init']], x[..., col['log_age']],
-                           x[..., col['eep']], np.log10(x[..., col['distance']]), x[..., col['A0']]], axis=1)
-            lo, hi, q = quantise(st, a.bits)
-            if a.bits == 4: q = pack_nibbles(q)
             buf = np.zeros((e - s, rec), np.uint8)
             buf[:, 0:8] = ids[s:e].astype('<i8').view(np.uint8).reshape(-1, 8)
-            buf[:, 8:8 + 4 * NQ] = lo.view(np.uint8).reshape(e - s, -1)
-            buf[:, 8 + 4 * NQ:8 + 8 * NQ] = hi.view(np.uint8).reshape(e - s, -1)
             buf[:, 8 + 8 * NQ:hdr] = info[s:e].astype('<f4').view(np.uint8).reshape(e - s, -1)
-            buf[:, hdr:hdr + qbytes] = q.reshape(e - s, -1)
+            if NQ:
+                x = S[s:e]  # (n, K, 7)
+                st = np.stack([x[..., col['feh_init']], x[..., col['alpha_fe_init']], x[..., col['log_age']],
+                               x[..., col['eep']], np.log10(x[..., col['distance']]), x[..., col['A0']]], axis=1)
+                lo, hi, q = quantise(st, a.bits)
+                if a.bits == 4: q = pack_nibbles(q)
+                buf[:, 8:8 + 4 * NQ] = lo.view(np.uint8).reshape(e - s, -1)
+                buf[:, 8 + 4 * NQ:8 + 8 * NQ] = hi.view(np.uint8).reshape(e - s, -1)
+                buf[:, hdr:hdr + qbytes] = q.reshape(e - s, -1)
             f.write(buf.tobytes())
             if (s // a.chunk) % 10 == 0:
                 print(f'  {e}/{N}  {time.time() - t0:.0f}s', flush=True)
@@ -179,7 +191,7 @@ def main():
     cfg = json.load(open(os.path.join(a.raw, 'config.json')))
     meta = dict(id=os.path.basename(os.path.normpath(a.out)), name=a.name, description=a.description, order=a.order,
                 N=int(N), n_keep=int(K), bits=a.bits, record_bytes=int(rec), header_bytes=int(hdr),
-                records=os.path.basename(fn), stored=STORED, info=names, cat=list(cat.keys()),
+                records=os.path.basename(fn), stored=stored, info=names, cat=list(cat.keys()),
                 layout='int64 source_id | f32 lo[NQ] | f32 hi[NQ] | f32 info[NI] | codes quantity-major',
                 decode='x = lo + q * (hi - lo) / (2^bits - 1); log_distance = log10(pc); age = 10^(log_age-9) Gyr',
                 decima_config=cfg, input_columns=cmap, extra=extra,

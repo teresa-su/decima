@@ -152,7 +152,7 @@ def main():
                               v_sun_kms=VSUN.tolist(), n_mc=m, rv='APOGEE v_rad (rv_src 1), else Gaia DR3 (2), none (0)',
                               signs='vphi, Lz > 0 prograde; vR > 0 outward; E in km^2/s^2',
                               uncertainty='median and (p84-p16)/2 over distance posterior x PM x RV draws',
-                              icrs_to_gal=A.tolist(), potential_grid='data/potentials/mcmillan17')
+                              icrs_to_gal=A.tolist(), potential_grid='potentials/mcmillan17')
     json.dump(meta, open(os.path.join(a.dataset, 'meta.json'), 'w'), indent=1)
     print(f'done {time.time() - t0:.0f}s; with kinematics: {np.isfinite(out["vphi"]).sum()} of {N}; '
           f'rv_src apogee {int((out["rv_src"] == 1).sum())}, gaia {int((out["rv_src"] == 2).sum())}')

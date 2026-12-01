@@ -2,9 +2,14 @@ import { loadMeta, fetchRecord } from './decode.js';
 import { drawCorner } from './corner.js';
 import { GridPotential, phaseSpace, integrate, orbitStats, rng } from './orbit.js';
 
-// Datasets: data/datasets.json lists them; each lives in data/<id>/ (meta.json, records.bin, cat/). Pick with ?ds=<id>.
+// Datasets: <ROOT>/datasets.json lists them; each lives in <ROOT>/<path>/ (meta.json, records.bin, cat/). Pick with ?ds=<id>.
+// ROOT is the public data bucket; on localhost (serve.py SITE_DIR PORT DATA_DIR) it is ./data.
+const R2_URL = 'https://REPLACE-WITH-R2-PUBLIC-URL';
+const ROOT = ['localhost', '127.0.0.1'].includes(location.hostname) ? 'data' : R2_URL;
 const PARAMS = new URLSearchParams(location.search);
-let BASE = 'data';
+let BASE = ROOT;
+// Rows are stored in random order (shuffle.py), so the first S.N rows of each column are a random subsample.
+const LOAD_STEPS = [500000, 1000000, 2000000];
 const { Deck, OrthographicView, OrbitView, ScatterplotLayer, PointCloudLayer } = deck;
 const $ = (id) => document.getElementById(id);
 const css = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
@@ -43,13 +48,33 @@ const NOT_COLOUR = new Set(['failed', 'ra', 'dec', 'l', 'b', 'x', 'y', 'z']);
 const label = (c) => COL_LABELS[c] || c.replace(/^x_/, '');
 const NEEDED = ['l', 'b', 'teff', 'logg', 'bp_rp', 'M_G', 'x', 'y', 'z', 'failed', 'ess_frac', 'age'];
 
-const S = { meta: null, N: 0, col: {}, keep: null, views: [], sel: null, ids: null, perm: null, lassos: {}, selMask: null, filters: [] };
+// S.N: rows loaded (the first S.N of S.Ntot); plots, filters, lassos and the CSV use only these.
+const S = { meta: null, N: 0, Ntot: 0, col: {}, keep: null, views: [], sel: null, top: null, lassos: {}, selMask: null, filters: [] };
 
+async function fetchRange(url, from, to) {  // bytes [from, to) of a file
+  const r = await fetch(url, { headers: { Range: `bytes=${from}-${to - 1}` } });
+  if (r.status === 200) return (await r.arrayBuffer()).slice(from, to);  // server ignored the Range header
+  if (r.status !== 206) throw new Error(`${url.split('/').pop()}: HTTP ${r.status}`);
+  return r.arrayBuffer();
+}
 async function loadCol(name) {
   if (S.col[name]) return S.col[name];
-  const r = await fetch(`${BASE}/cat/${name}.f32`);
-  if (!r.ok) throw new Error(`${name}.f32: HTTP ${r.status}`);
-  return (S.col[name] = new Float32Array(await r.arrayBuffer()));
+  return (S.col[name] = new Float32Array(await fetchRange(`${BASE}/cat/${name}.f32`, 0, 4 * S.N)));
+}
+async function loadMore() {  // extend every loaded column to the next step
+  const n0 = S.N, n1 = Math.min(S.Ntot, LOAD_STEPS.find(n => n > n0) || S.Ntot);
+  setStatus(`loading ${n1.toLocaleString()} stars…`); $('more').disabled = true;
+  const cols = await Promise.all(Object.keys(S.col).map(async c => {
+    const a = new Float32Array(n1); a.set(S.col[c].subarray(0, n0));
+    a.set(new Float32Array(await fetchRange(`${BASE}/cat/${c}.f32`, 4 * n0, 4 * n1)), n0); return [c, a];
+  }));
+  for (const [c, a] of cols) S.col[c] = a;
+  S.N = n1; moreButton();
+  if (Object.keys(S.lassos).length) await computeSelection(); else await update();
+}
+function moreButton() {
+  const b = $('more'), n1 = Math.min(S.Ntot, LOAD_STEPS.find(n => n > S.N) || S.Ntot);
+  b.hidden = S.N >= S.Ntot; b.disabled = false; b.textContent = `load more (${n1.toLocaleString()} stars)`;
 }
 
 function pctRange(a, lo = 0.02, hi = 0.98, idx = null) {
@@ -243,7 +268,8 @@ async function recolour() {
 
 function showCounts() {
   const nsel = S.selMask ? S.keep.reduce((n, r) => n + S.selMask[r], 0) : null;
-  setStatus(`${S.keep.length.toLocaleString()} of ${S.N.toLocaleString()} stars pass filters` + (nsel != null ? ` · ${nsel.toLocaleString()} selected` : ''));
+  const of = S.N < S.Ntot ? `${S.N.toLocaleString()} loaded (random subsample of ${S.Ntot.toLocaleString()})` : S.N.toLocaleString();
+  setStatus(`${S.keep.length.toLocaleString()} of ${of} stars pass filters` + (nsel != null ? ` · ${nsel.toLocaleString()} selected` : ''));
   $('selbar').hidden = nsel == null;
 }
 
@@ -335,8 +361,7 @@ async function computeSelection() {
 function clearSelection() { S.lassos = {}; for (const v of S.views) if (!v.three) drawAxes(v, v.vs); computeSelection(); }
 
 async function rowSourceIds() {
-  await loadIdIndex();
-  if (!S.rowSid) { S.rowSid = new BigInt64Array(S.N); for (let m = 0; m < S.N; m++) S.rowSid[S.perm[m]] = S.ids[m]; }
+  if (!S.rowSid || S.rowSid.length !== S.N) S.rowSid = new BigInt64Array(await fetchRange(`${BASE}/cat/source_id.i64`, 0, 8 * S.N));
   return S.rowSid;
 }
 async function downloadSelection() {
@@ -357,6 +382,7 @@ function writeURL() {
   if (!S.ready) return;  // not while the page is restoring its state
   const q = new URLSearchParams();
   for (const k of ['ds', 'stride']) if (PARAMS.get(k)) q.set(k, PARAMS.get(k));
+  if (S.N !== Math.min(S.Ntot, LOAD_STEPS[0])) q.set('n', S.N);
   q.set('c', $('colorby').value);
   const fs = S.filters.filter(f => Number.isFinite(f.lo) || Number.isFinite(f.hi));
   if (fs.length) q.set('f', fs.map(f => `${f.col}:${Number.isFinite(f.lo) ? sig(f.lo) : ''}:${Number.isFinite(f.hi) ? sig(f.hi) : ''}`).join(','));
@@ -409,17 +435,23 @@ async function copyLink() {
 }
 
 // ---------- search ----------
-async function loadIdIndex() {
-  if (S.ids) return;
-  setStatus('loading id index…');
-  const [a, b] = await Promise.all([fetch(`${BASE}/cat/source_id_sorted.i64`), fetch(`${BASE}/cat/perm.u32`)]);
-  S.ids = new BigInt64Array(await a.arrayBuffer()); S.perm = new Uint32Array(await b.arrayBuffer());
-}
+// Search covers all S.Ntot stars: the top-level index (every id_top-th sorted id) gives the block, then two byte
+// ranges give the block of sorted ids and the row (shuffle.py).
 async function findSourceId(str) {
   let id; try { id = BigInt(str.trim()); } catch { setStatus('not a source_id'); return; }
-  await loadIdIndex();
-  let lo = 0, hi = S.ids.length - 1;
-  while (lo <= hi) { const m = (lo + hi) >> 1; if (S.ids[m] < id) lo = m + 1; else if (S.ids[m] > id) hi = m - 1; else return selectRow(S.perm[m]); }
+  if (!S.top) S.top = new BigInt64Array(await (await fetch(`${BASE}/cat/source_id_top.i64`)).arrayBuffer());
+  let lo = 0, hi = S.top.length - 1, b = -1;
+  while (lo <= hi) { const m = (lo + hi) >> 1; if (S.top[m] <= id) { b = m; lo = m + 1; } else hi = m - 1; }
+  if (b >= 0) {
+    const T = S.meta.id_top, s = b * T;
+    const ids = new BigInt64Array(await fetchRange(`${BASE}/cat/source_id_sorted.i64`, 8 * s, 8 * Math.min(S.Ntot, s + T)));
+    lo = 0; hi = ids.length - 1;
+    while (lo <= hi) {
+      const m = (lo + hi) >> 1;
+      if (ids[m] < id) lo = m + 1; else if (ids[m] > id) hi = m - 1;
+      else return selectRow(new Uint32Array(await fetchRange(`${BASE}/cat/perm.u32`, 4 * (s + m), 4 * (s + m + 1)))[0]);
+    }
+  }
   setStatus(`Gaia DR3 ${str.trim()} is not in this catalogue`);
 }
 
@@ -444,13 +476,14 @@ async function selectRow(row) {
   history.replaceState(null, '', '#' + sid); $('sid').value = sid;
   const failed = I.failed > 0 || I.uniform_fallback > 0;
   const bands = ['G', 'BP', 'RP', 'J', 'H', 'Ks'].filter((b, i) => (I.bands_used_bits >> i) & 1).join(' ');
-  const ess = I.ess_frac * S.meta.decima_config.n_latent_x * S.meta.decima_config.n_theta;
+  const ess = I.ess_frac * S.meta.decima_config.n_latent_x * S.meta.decima_config.n_theta, hasS = S.meta.n_keep > 0;
   let h = `<h2>Gaia DR3 ${sid}</h2>
   <div class="links">row ${row} · <a href="https://simbad.cds.unistra.fr/simbad/sim-id?Ident=Gaia+DR3+${sid}" target="_blank" rel="noopener">SIMBAD</a>
-  · <a href="#" id="dlcsv">download samples (CSV)</a> · <a href="#" id="wide">${document.querySelector('main').classList.contains('wide') ? 'smaller' : 'larger'} corner plot</a> · fetched in ${dt.toFixed(0)} ms</div>
+  ${hasS ? `· <a href="#" id="dlcsv">download samples (CSV)</a> · <a href="#" id="wide">${document.querySelector('main').classList.contains('wide') ? 'smaller' : 'larger'} corner plot</a>` : ''} · fetched in ${dt.toFixed(0)} ms</div>
   <div>${failed ? '<span class="flag bad">failed — do not use</span>' : ''}${I.ess_frac < 0.01 ? '<span class="flag bad">low ESS</span>' : ''}
   <span class="flag">ESS ≈ ${ess.toFixed(0)} (${f(I.ess_frac, 3)})</span><span class="flag">bands ${bands}</span>${I.par_valid > 0 ? '<span class="flag">parallax used in stage 2</span>' : ''}</div>`;
-  if (!rec.samples.log_age.every(Number.isFinite)) h += '<div class="empty">No usable posterior samples for this star.</div>';
+  if (!hasS) h += '<div class="empty">Summary only: this dataset has no posterior samples.</div>';
+  else if (!rec.samples.log_age.every(Number.isFinite)) h += '<div class="empty">No usable posterior samples for this star.</div>';
   else h += '<canvas id="corner"></canvas>';
   h += '<table><tr><th>quantity</th><th>p5</th><th>p16</th><th>p50</th><th>p84</th><th>p95</th></tr>' +
     QROWS.map(([q, lab, d]) => `<tr><td>${lab}</td>${[5, 16, 50, 84, 95].map(p => `<td>${f(I[`${q}_p${p}`], d)}</td>`).join('')}</tr>`).join('') + '</table>';
@@ -483,8 +516,8 @@ async function selectRow(row) {
       { ramp: cornerRamp(), smooth: $('smooth').checked, neff: ess });
   }
   S.redraw = () => selectRow(row);
-  $('wide').onclick = (e) => { e.preventDefault(); document.querySelector('main').classList.toggle('wide'); S.redraw(); };
-  $('dlcsv').onclick = (e) => {
+  if (hasS) $('wide').onclick = (e) => { e.preventDefault(); document.querySelector('main').classList.toggle('wide'); S.redraw(); };
+  if (hasS) $('dlcsv').onclick = (e) => {
     e.preventDefault();
     const names = S.meta.stored, rows = ['# DECIMA posterior samples, Gaia DR3 ' + sid + ` (${S.meta.bits}-bit quantised)`, names.join(',') + ',age_gyr,distance_pc'];
     for (let j = 0; j < S.meta.n_keep; j++) rows.push(names.map(n => s[n][j].toPrecision(6)).join(',') + ',' + (10 ** (s.log_age[j] - 9)).toPrecision(5) + ',' + (10 ** s.log_distance[j]).toPrecision(6));
@@ -497,7 +530,7 @@ async function selectRow(row) {
 
 async function catValues(row, cols) {  // one float32 per column via 4-byte Range requests
   const vals = await Promise.all(cols.map(async c => {
-    if (S.col[c]) return S.col[c][row];
+    if (S.col[c] && row < S.N) return S.col[c][row];
     const r = await fetch(`${BASE}/cat/${c}.f32`, { headers: { Range: `bytes=${row * 4}-${row * 4 + 3}` } });
     if (r.status !== 206) return NaN;
     return new DataView(await r.arrayBuffer()).getFloat32(0, true);
@@ -527,14 +560,14 @@ async function orbitPanel(row, rec) {
   $('orbT').onchange = () => { S.orbitT = +$('orbT').value; orbitPanel(row, rec); };
   $('orbD').onchange = () => { S.orbitDraws = $('orbD').checked; orbitPanel(row, rec); };
   const obs = await catValues(row, ['pmra', 'pmdec', 'pmra_error', 'pmdec_error', 'pmra_pmdec_corr', 'rv', 'rv_error']);
-  if (!S.pot) S.pot = await GridPotential.load(kin.potential_grid);
+  if (!S.pot) S.pot = await GridPotential.load(`${ROOT}/${kin.potential_grid.replace(/^data\//, '')}`);
   if (S.sel !== row || !$('orbXY')) return;
   const I = rec.info, ra = I.in_ra, dec = I.in_dec;
   if (![obs.pmra, obs.pmdec, obs.rv, I.distance_p50].every(Number.isFinite)) { $('orbStats').textContent = 'no orbit: missing proper motion, RV or distance'; return; }
   const t0 = performance.now();
   const main = integrate(S.pot, phaseSpace(ra, dec, I.distance_p50 / 1e3, obs.pmra, obs.pmdec, obs.rv, kin), S.orbitT);
   const draws = [];
-  if (S.orbitDraws) {  // distance from the posterior draws, PM (correlated) and RV from their errors
+  if (S.orbitDraws && S.meta.n_keep > 0) {  // distance from the posterior draws, PM (correlated) and RV from their errors
     const g = rng(Number(rec.sid % 1000000007n)), c = Number.isFinite(obs.pmra_pmdec_corr) ? obs.pmra_pmdec_corr : 0;
     for (let k = 0; k < 20; k++) {
       const z1 = g.normal(), z2 = g.normal(), z3 = g.normal();
@@ -623,9 +656,11 @@ function drawOrbits(main, draws, st) {
 // ---------- boot ----------
 async function main() {
   // dataset menu
-  S.datasets = await (await fetch('data/datasets.json')).json();
+  const dr = await fetch(`${ROOT}/datasets.json`);
+  if (!dr.ok) throw new Error(`datasets.json: HTTP ${dr.status}`);
+  S.datasets = await dr.json();
   const ds = S.datasets.find(d => d.id === PARAMS.get('ds')) || S.datasets[0];
-  BASE = `data/${ds.id}`;
+  BASE = `${ROOT}/${ds.path}`;
   for (const d of S.datasets) {
     const o = document.createElement('option'); o.value = d.id; o.textContent = `${d.name} (${d.N.toLocaleString()})`;
     o.title = d.description; if (d.id === ds.id) o.selected = true; $('dataset').appendChild(o);
@@ -633,9 +668,14 @@ async function main() {
   $('dataset').onchange = () => {  // reload on the new dataset, keeping the selected star (#source_id) and other params
     const q = new URLSearchParams(location.search); q.set('ds', $('dataset').value); location.search = q.toString();
   };
-  S.meta = await loadMeta(BASE); S.N = S.meta.N;
-  $('subtitle').textContent = `${S.meta.description} · ${S.N.toLocaleString()} stars · ${S.meta.n_keep} posterior samples each`;
-  $('foot').textContent = `DECIMA (Su et al.), config: ${S.meta.decima_config.bands.join(' ')} bands, extinction ${S.meta.decima_config.extinction}. Samples stored at ${S.meta.bits} bits per value with a per-star range. Galactocentric frame R0 = ${S.meta.galcen.R0_kpc} kpc.`;
+  S.meta = await loadMeta(BASE); S.Ntot = S.meta.N;
+  S.N = Math.min(S.Ntot, Math.max(1, parseInt(PARAMS.get('n')) || LOAD_STEPS[0]));
+  $('subtitle').textContent = `${S.meta.description} · ${S.Ntot.toLocaleString()} stars · ` +
+    (S.meta.n_keep ? `${S.meta.n_keep} posterior samples each` : 'summary only (no posterior samples)');
+  $('foot').textContent = `DECIMA (Su et al.), config: ${S.meta.decima_config.bands.join(' ')} bands, extinction ${S.meta.decima_config.extinction}.` +
+    (S.meta.n_keep ? ` Samples stored at ${S.meta.bits} bits per value with a per-star range.` : '') +
+    ` Galactocentric frame R0 = ${S.meta.galcen.R0_kpc} kpc. Explorer adapted from code by Jason L. Sanders.`;
+  moreButton();
   for (const k of S.meta.cat) { if (NOT_COLOUR.has(k)) continue; const o = document.createElement('option'); o.value = k; o.textContent = label(k); $('colorby').appendChild(o); }
   $('colorby').value = 'age';
   const lb = $('lbar').getContext('2d'); for (let i = 0; i < 140; i++) { const k = Math.round(i / 139 * 255); lb.fillStyle = `rgb(${CMAP[3 * k]},${CMAP[3 * k + 1]},${CMAP[3 * k + 2]})`; lb.fillRect(i, 0, 1, 10); }
@@ -657,6 +697,7 @@ async function main() {
   $('lasso').onclick = () => { S.lassoMode = !S.lassoMode; $('lasso').classList.toggle('on', S.lassoMode); document.querySelector('.views').classList.toggle('lassoing', S.lassoMode); };
   $('clearsel').onclick = clearSelection;
   $('dlsel').onclick = downloadSelection;
+  $('more').onclick = loadMore;
   $('search').onsubmit = (e) => { e.preventDefault(); findSourceId($('sid').value); };
   if (location.hash.length > 1) findSourceId(location.hash.slice(1));
   window.__ready = true;
