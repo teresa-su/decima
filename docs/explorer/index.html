@@ -55,16 +55,7 @@ button.on { background: var(--accent); color: var(--panel); border-color: var(--
 .vctl select { font-size: 12px; padding: 1px 4px; max-width: 46%; min-width: 0; flex: 0 1 auto; }
 .vctl select:not([hidden]) ~ select:not([hidden]) { max-width: 31%; }
 .vctl:has(select:nth-of-type(2):not([hidden])) select { max-width: 31%; }
-#orbit { margin-top: 10px; }
-.orbit-head { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; font-size: 13px; padding: 4px 0; border-bottom: 1px solid var(--rule); }
-.orbit-head label { color: var(--muted); display: inline-flex; gap: 4px; align-items: center; }
-.orbit-head button { padding: 1px 8px; }
 .muted { color: var(--muted); }
-.orbit-plots { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 8px 0 4px; }
-.orbit-plots canvas { width: 100%; aspect-ratio: 1; background: var(--plotbg); border-radius: 4px; }
-.orbit-plots canvas#orbRz { aspect-ratio: 1; }
-.orbit-stats { font: 12px var(--font-mono); line-height: 1.6; }
-@media (max-width: 640px) { .orbit-plots { grid-template-columns: 1fr; } }
 .legend { display: flex; align-items: center; gap: 8px; font-family: var(--font-mono); font-size: 11px; color: var(--muted); }
 .legend canvas { width: 140px; height: 10px; border-radius: 2px; }
 #star { background: var(--panel); border: 1px solid var(--rule); border-radius: 6px; padding: 14px 16px; min-height: 300px; }

@@ -1,12 +1,20 @@
 """Headless browser test of the page against one dataset (local serve.py or the public bucket).
 usage: PLAYWRIGHT_BROWSERS_PATH=... python test_site.py URL DATASET_DIR OUT_DIR
 DATASET_DIR is the local copy of the dataset version the page serves (e.g. explorer_data/apogee_dr19/v1).
+SITE_DIR=docs/explorer (environment) serves the page from local files at URL, so a page that is not deployed yet can be
+tested at its real address, e.g. https://teresa-su.github.io/decima/explorer/ (real cross-origin requests to the bucket).
 """
 import json, os, sys, time
 import numpy as np
 from playwright.sync_api import sync_playwright
 
 url, data, out = sys.argv[1], sys.argv[2], sys.argv[3]
+SITE = os.environ.get('SITE_DIR')
+
+
+def route_site(pg):
+    if SITE:
+        pg.route(url + '**', lambda r: r.fulfill(path=os.path.join(SITE, r.request.url[len(url):].split('?')[0].split('#')[0] or 'index.html')))
 os.makedirs(out, exist_ok=True)
 meta = json.load(open(os.path.join(data, 'meta.json')))  # data = one dataset dir
 R, H, NQ, K, N = meta['record_bytes'], meta['header_bytes'], len(meta['stored']), meta['n_keep'], meta['N']
@@ -25,6 +33,7 @@ def py_decode(row):
 with sync_playwright() as p:
     b = p.chromium.launch(args=['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'])
     pg = b.new_page(viewport={'width': 1500, 'height': 980}, device_scale_factor=1)
+    route_site(pg)
     logs = []
     pg.on('console', lambda m: logs.append(f'{m.type}: {m.text}'))
     pg.on('pageerror', lambda e: logs.append(f'pageerror: {e}'))
@@ -93,6 +102,7 @@ if K:
     with sync_playwright() as p:
         b = p.chromium.launch(args=['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'])
         pg = b.new_page(viewport={'width': 1500, 'height': 980}, device_scale_factor=1)
+        route_site(pg)
         pg.goto(f"{url}?ds={meta['id']}&stride=200"); pg.wait_for_function('window.__ready === true', timeout=120000)
         for sid in [str(py_decode(r)[0]) for r in (0, 1)]:
             for sm in (True, False):

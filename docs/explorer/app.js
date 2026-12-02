@@ -1,10 +1,9 @@
 import { loadMeta, fetchRecord } from './decode.js';
 import { drawCorner } from './corner.js';
-import { GridPotential, phaseSpace, integrate, orbitStats, rng } from './orbit.js';
 
 // Datasets: <ROOT>/datasets.json lists them; each lives in <ROOT>/<path>/ (meta.json, records.bin, cat/). Pick with ?ds=<id>.
 // ROOT is the public data bucket; on localhost (serve.py SITE_DIR PORT DATA_DIR) it is ./data.
-const R2_URL = 'https://REPLACE-WITH-R2-PUBLIC-URL';
+const R2_URL = 'https://pub-eb7efb5c05c84a9c95305c31fdfce39f.r2.dev';
 const ROOT = ['localhost', '127.0.0.1'].includes(location.hostname) ? 'data' : R2_URL;
 const PARAMS = new URLSearchParams(location.search);
 let BASE = ROOT;
@@ -499,10 +498,8 @@ async function selectRow(row) {
     <tr><td>RA / Dec</td><td>${inp('ra', 5)} / ${inp('dec', 5)}</td></tr></table></div>
     ${extra ? `<table><tr><th colspan="2">other catalogue columns</th></tr>${extra}</table>` : ''}`;
   if (S.meta.cat.includes('vphi')) h += '<div id="kin"></div>';
-  if (S.meta.kinematics && S.meta.kinematics.potential_grid && S.meta.cat.includes('pmra')) h += '<div id="orbit"></div>';
   $('star').innerHTML = h;
   if (S.meta.cat.includes('vphi')) fillKinematics(row);
-  if (S.meta.kinematics && S.meta.kinematics.potential_grid && S.meta.cat.includes('pmra')) orbitPanel(row, rec);
   const s = rec.samples;
   if ($('corner')) {
     const dist = s.log_distance.map(x => 10 ** x);
@@ -545,112 +542,6 @@ async function fillKinematics(row) {
   $('kin').innerHTML = `<table><tr><th colspan="2">Galactocentric kinematics (RV: ${src}${Number.isFinite(v.rv_scatter) ? `, visit scatter ${v.rv_scatter.toFixed(2)} km/s` : ''})</th></tr>` +
     q.map(c => `<tr><td>${label(c)}</td><td>${Number.isFinite(v[c]) ? `${v[c].toFixed(c === 'E' || c === 'Lz' ? 0 : c === 'R' ? 2 : 1)} ± ${v[c + '_err'].toPrecision(2)}` : '—'}</td></tr>`).join('') +
     `<tr><td colspan="2" style="text-align:left;color:var(--muted);font-family:var(--font-sans)">${k.potential || ''}; R0 = ${k.R0_kpc} kpc; v_φ, L_z > 0 prograde</td></tr></table>`;
-}
-
-// ---------- orbit visualiser ----------
-S.orbitT = 3; S.orbitDraws = true;
-async function orbitPanel(row, rec) {
-  const box = $('orbit'); if (!box) return;
-  const kin = S.meta.kinematics;
-  box.innerHTML = `<div class="orbit-head"><b>Orbit</b> <span class="muted">axisymmetric ${kin.potential.split(',')[0]} potential (no bar or spirals), integrated forward</span>
-    <label>time <select id="orbT">${[1, 3, 10].map(t => `<option value="${t}"${t === S.orbitT ? ' selected' : ''}>${t} Gyr</option>`).join('')}</select></label>
-    <label><input type="checkbox" id="orbD"${S.orbitDraws ? ' checked' : ''}> 20 posterior draws</label>
-    <button id="orbP">❚❚</button></div>
-    <div class="orbit-plots"><canvas id="orbXY"></canvas><canvas id="orbRz"></canvas></div><div id="orbStats" class="orbit-stats">integrating…</div>`;
-  $('orbT').onchange = () => { S.orbitT = +$('orbT').value; orbitPanel(row, rec); };
-  $('orbD').onchange = () => { S.orbitDraws = $('orbD').checked; orbitPanel(row, rec); };
-  const obs = await catValues(row, ['pmra', 'pmdec', 'pmra_error', 'pmdec_error', 'pmra_pmdec_corr', 'rv', 'rv_error']);
-  if (!S.pot) S.pot = await GridPotential.load(`${ROOT}/${kin.potential_grid.replace(/^data\//, '')}`);
-  if (S.sel !== row || !$('orbXY')) return;
-  const I = rec.info, ra = I.in_ra, dec = I.in_dec;
-  if (![obs.pmra, obs.pmdec, obs.rv, I.distance_p50].every(Number.isFinite)) { $('orbStats').textContent = 'no orbit: missing proper motion, RV or distance'; return; }
-  const t0 = performance.now();
-  const main = integrate(S.pot, phaseSpace(ra, dec, I.distance_p50 / 1e3, obs.pmra, obs.pmdec, obs.rv, kin), S.orbitT);
-  const draws = [];
-  if (S.orbitDraws && S.meta.n_keep > 0) {  // distance from the posterior draws, PM (correlated) and RV from their errors
-    const g = rng(Number(rec.sid % 1000000007n)), c = Number.isFinite(obs.pmra_pmdec_corr) ? obs.pmra_pmdec_corr : 0;
-    for (let k = 0; k < 20; k++) {
-      const z1 = g.normal(), z2 = g.normal(), z3 = g.normal();
-      const d = 10 ** rec.samples.log_distance[k] / 1e3;
-      const pa = obs.pmra + obs.pmra_error * z1, pd = obs.pmdec + obs.pmdec_error * (c * z1 + Math.sqrt(1 - c * c) * z2);
-      draws.push(integrate(S.pot, phaseSpace(ra, dec, d, pa, pd, obs.rv + obs.rv_error * z3, kin), S.orbitT, { nOut: 1500 }));
-    }
-  }
-  const ms = performance.now() - t0;
-  // statistics: median orbit, spread over draws
-  const st = orbitStats(main.xyz), ds = draws.map(o => orbitStats(o.xyz));
-  // with draws: median and 16-84 % over the draws plus the median-observables orbit (skewed posteriors put the
-  // latter at the edge); without: the median-observables orbit alone
-  const all = ds.length ? [st, ...ds] : [st];
-  const q = (name, p) => { const v = all.map(x => x[name]).sort((a, b) => a - b); return v[Math.min(v.length - 1, Math.max(0, Math.round(p * (v.length - 1))))]; };
-  const fmt = (name, d, unit = '') => ds.length ? `${q(name, 0.5).toFixed(d)}<span class="muted"> (${q(name, 0.16).toFixed(d)}–${q(name, 0.84).toFixed(d)})</span>${unit}` : `${st[name].toFixed(d)}${unit}`;
-  $('orbStats').innerHTML = `r<sub>peri</sub> ${fmt('peri', 2, ' kpc')} · r<sub>apo</sub> ${fmt('apo', 2, ' kpc')} · z<sub>max</sub> ${fmt('zmax', 2, ' kpc')} · e ${fmt('ecc', 2)}
-    <span class="muted">· ${ds.length ? 'median (16–84 %) over 21 orbits; thick line = orbit at the median observables · ' : ''}|ΔE/E| ${Math.abs(main.dE).toExponential(0)} · ${ms.toFixed(0)} ms</span>`;
-  drawOrbits(main, draws, st);
-}
-
-function drawOrbits(main, draws, st) {
-  const ink = css('--ink'), muted = css('--muted'), accent = css('--accent'), hl = css('--hl'), rule = css('--rule'), mono = css('--font-mono');
-  const R0 = S.meta.kinematics.R0_kpc, dpr = window.devicePixelRatio || 1;
-  const setup = (cv) => { const W = cv.clientWidth, H = cv.clientHeight; cv.width = W * dpr; cv.height = H * dpr;
-    const g = cv.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); return [g, W, H]; };
-  // extents from the median orbit (draws may wander further: they are clipped)
-  let L = Math.max(10, R0 * 1.15); for (let k = 0; k < main.xyz.length; k += 3) L = Math.max(L, 1.08 * Math.abs(main.xyz[k]), 1.08 * Math.abs(main.xyz[k + 1]));
-  const Rm = Math.max(R0 * 1.15, 1.08 * Math.max(...Array.from({ length: main.n }, (_, i) => Math.hypot(main.xyz[3 * i], main.xyz[3 * i + 1]))));
-  let Zm = Math.max(0.5, 1.2 * st.zmax);
-  if (draws.length) {  // widen to the 84th percentile of the draws, at most 3x the median orbit
-    const ext = draws.map(o => { let m = 0, mz = 0; for (let k = 0; k < o.xyz.length; k += 3) { m = Math.max(m, Math.abs(o.xyz[k]), Math.abs(o.xyz[k + 1])); mz = Math.max(mz, Math.abs(o.xyz[k + 2])); } return [m, mz]; });
-    const p84 = (a) => a.sort((x, y) => x - y)[Math.round(0.84 * (a.length - 1))];
-    const L0 = L, Z0 = Zm;
-    L = Math.min(3 * L0, Math.max(L0, 1.08 * p84(ext.map(e => e[0])))); Zm = Math.min(3 * Z0, Math.max(Z0, 1.1 * p84(ext.map(e => e[1]))));
-  }
-  const RmPlot = Math.max(Rm, L);
-  const views = [
-    { cv: $('orbXY'), x: (p, k) => p[k], y: (p, k) => p[k + 1], xr: [-L, L], yr: [-L, L], xl: 'X (kpc)', yl: 'Y (kpc)' },
-    { cv: $('orbRz'), x: (p, k) => Math.hypot(p[k], p[k + 1]), y: (p, k) => p[k + 2], xr: [0, RmPlot], yr: [-Zm, Zm], xl: 'R (kpc)', yl: 'z (kpc)' },
-  ];
-  for (const v of views) {
-    const [g, W, H] = setup(v.cv), l = 40, r = 8, t = 8, b = 30;
-    v.X = (q) => l + (q - v.xr[0]) / (v.xr[1] - v.xr[0]) * (W - l - r); v.Y = (q) => H - b - (q - v.yr[0]) / (v.yr[1] - v.yr[0]) * (H - t - b);
-    v.g = g;
-    g.save(); g.beginPath(); g.rect(l, t, W - l - r, H - t - b); g.clip();
-    g.strokeStyle = rule; g.setLineDash([3, 3]); g.lineWidth = 1;
-    if (v.cv.id === 'orbXY') { g.beginPath(); g.arc(v.X(0), v.Y(0), (v.X(R0) - v.X(0)), 0, 2 * Math.PI); g.stroke(); }
-    else { g.beginPath(); g.moveTo(v.X(0), v.Y(0)); g.lineTo(v.X(RmPlot), v.Y(0)); g.stroke(); }
-    g.setLineDash([]);
-    const line = (o, col, w) => { g.strokeStyle = col; g.lineWidth = w; g.beginPath();
-      for (let i = 0; i < o.n; i++) { const xx = v.X(v.x(o.xyz, 3 * i)), yy = v.Y(v.y(o.xyz, 3 * i)); i ? g.lineTo(xx, yy) : g.moveTo(xx, yy); } g.stroke(); };
-    g.globalAlpha = 0.35; for (const o of draws) line(o, muted, 0.6); g.globalAlpha = 1;
-    line(main, accent, 1.1);
-    // Galactic centre and Sun
-    g.strokeStyle = ink; g.lineWidth = 1.2; g.beginPath(); g.moveTo(v.X(0) - 4, v.Y(0)); g.lineTo(v.X(0) + 4, v.Y(0)); g.moveTo(v.X(0), v.Y(0) - 4); g.lineTo(v.X(0), v.Y(0) + 4); g.stroke();
-    const sx = v.cv.id === 'orbXY' ? [-R0, 0] : [R0, S.meta.kinematics.z_sun_kpc];
-    g.beginPath(); g.arc(v.X(sx[0]), v.Y(sx[1]), 4, 0, 2 * Math.PI); g.stroke(); g.fillStyle = ink; g.beginPath(); g.arc(v.X(sx[0]), v.Y(sx[1]), 1.2, 0, 2 * Math.PI); g.fill();
-    g.restore();
-    // frame, ticks, labels
-    g.strokeStyle = rule; g.strokeRect(l + 0.5, t + 0.5, W - l - r - 1, H - t - b - 1);
-    g.fillStyle = muted; g.font = `10px ${mono}`; g.textAlign = 'center'; g.textBaseline = 'top';
-    for (const q of niceTicks(...v.xr, 5)) { g.fillText(q, v.X(q), H - b + 4); }
-    g.textAlign = 'right'; g.textBaseline = 'middle';
-    for (const q of niceTicks(...v.yr, 5)) { g.fillText(q, l - 4, v.Y(q)); }
-    g.fillStyle = ink; g.font = `11px ${css('--font-sans')}`; g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.fillText(v.xl, (l + W - r) / 2, H - 3);
-    g.save(); g.translate(10, (t + H - b) / 2); g.rotate(-Math.PI / 2); g.fillText(v.yl, 0, 0); g.restore();
-    v.bg = g.getImageData(0, 0, v.cv.width, v.cv.height);
-  }
-  // animate a dot along the median orbit (about 12 s per pass)
-  let i = 0, playing = true, last = performance.now();
-  $('orbP').onclick = () => { playing = !playing; $('orbP').textContent = playing ? '❚❚' : '▶'; };
-  const frame = (now) => {
-    if (!views[0].cv.isConnected) return;
-    if (playing) { i = (i + Math.max(1, Math.round((now - last) / 12000 * main.n))) % main.n; }
-    last = now;
-    for (const v of views) {
-      v.g.setTransform(1, 0, 0, 1, 0, 0); v.g.putImageData(v.bg, 0, 0); v.g.setTransform(dpr, 0, 0, dpr, 0, 0);
-      v.g.fillStyle = hl; v.g.beginPath(); v.g.arc(v.X(v.x(main.xyz, 3 * i)), v.Y(v.y(main.xyz, 3 * i)), 3.5, 0, 2 * Math.PI); v.g.fill();
-    }
-    requestAnimationFrame(frame);
-  };
-  requestAnimationFrame(frame);
 }
 
 // ---------- boot ----------

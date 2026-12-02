@@ -22,7 +22,7 @@ The page and these scripts are adapted from code by Jason L. Sanders, used with 
 ## Build a dataset
 
 All steps run on the machine with the DECIMA outputs. Use a Python with numpy, astropy and h5py, for example the
-`decima` venv. `add_kinematics.py` and `make_potential_grid.py` also need `agama`. `fetch_kin.py` needs WSDB access.
+`decima` venv. `add_kinematics.py` also needs `agama`. `fetch_kin.py` needs WSDB access.
 
 ```sh
 S=scripts/explorer; DATA=../explorer_data          # DATA: local copy of the bucket, outside git
@@ -37,8 +37,6 @@ python $S/shuffle.py $DATA/_work/<id> $DATA/<id>/v1
 python $S/make_index.py $DATA <id>/v1 [<id2>/v1 ...]
 python $S/make_index.py $DATA <public id>/v1 [...] --out $DATA/datasets.public.json
 ```
-
-The orbit panel needs `potentials/mcmillan17.{json,bin}` in the data root (`python $S/make_potential_grid.py $DATA/potentials/mcmillan17`).
 
 ## Never overwrite a published file
 
@@ -109,7 +107,6 @@ PLAYWRIGHT_BROWSERS_PATH=$PWD/pwb pw/bin/python $S/test_select.py http://localho
 B=r2:decima-explorer
 IMM="Cache-Control: public, max-age=31536000, immutable"   # version folders never change
 rclone copy $DATA/apogee_dr19/v1 $B/apogee_dr19/v1 --header-upload "$IMM" --progress
-rclone copy $DATA/potentials $B/potentials --header-upload "$IMM"
 rclone copyto $DATA/datasets.public.json $B/datasets.json --header-upload "Cache-Control: no-cache"
 curl -sI -H 'Range: bytes=0-3' -H 'Origin: https://teresa-su.github.io' https://pub-<hash>.r2.dev/apogee_dr19/v1/cat/age.f32
 #   expect: HTTP 206, Content-Range, Access-Control-Allow-Origin
