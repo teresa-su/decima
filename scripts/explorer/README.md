@@ -74,7 +74,7 @@ PLAYWRIGHT_BROWSERS_PATH=$PWD/pwb pw/bin/python $S/test_select.py http://localho
    covers this use. Check the current limits on Cloudflare's R2 pricing page. Downloads (egress) are free.
    Each Range request counts as one read operation.
 2. Make a bucket, for example `decima-explorer`.
-3. Bucket **Settings → Public access → R2.dev subdomain → Allow**. Copy the URL (`https://pub-<hash>.r2.dev`).
+3. Bucket **Settings → Public Development URL → Enable** (older name: "R2.dev subdomain"). Copy the URL (`https://pub-<hash>.r2.dev`).
    Cloudflare rate-limits `r2.dev` and says it is not for production. Later, connect a custom domain in the same section.
 4. Bucket **Settings → CORS policy → Add**, and paste:
 
