@@ -91,6 +91,44 @@ with sync_playwright() as p:
     pg.screenshot(path=os.path.join(out, 'search.png'), full_page=True)
     pg.fill('#sid', '123'); pg.click('#search button'); time.sleep(0.5)
     print('bad id ->', pg.inner_text('#status'))
+
+    # downloads: summary and samples of one star and of the filtered stars (capped at MAX_RECORDS), against the files
+    import csv, gzip, io
+    ids_all = np.fromfile(os.path.join(data, 'cat', 'source_id.i64'), '<i8'); order = np.argsort(ids_all)
+    row_of = lambda s: int(order[np.searchsorted(ids_all[order], s)])
+    HI = 8 + 8 * NQ
+
+    def grab(sel, gz=False):
+        with pg.expect_download(timeout=300000) as d: pg.click(sel)
+        raw = open(d.value.path(), 'rb').read()
+        rows = list(csv.reader(l for l in io.StringIO((gzip.decompress(raw) if gz else raw).decode()) if not l.startswith('#')))
+        return rows[0], rows[1:]
+
+    def check(hdr, body, kind):
+        sids = sorted({int(r[0]) for r in body}); worst = 0.0
+        for r in body[::max(1, len(body) // 300)]:
+            row = row_of(int(r[0]))
+            if kind == 'summary':
+                want = np.asarray(mm[row, HI:HI + 4 * len(meta['info'])]).copy().view('<f4').astype(np.float64)
+            else:
+                want = py_decode(row)[1][:, int(r[1])]
+            got = np.array([float(v) if v else np.nan for v in r[2 if kind == 'samples' else 1:][:len(want)]])
+            assert np.array_equal(np.isfinite(got), np.isfinite(want)), (kind, r[0])
+            ok = np.isfinite(want); worst = max(worst, (np.abs(got[ok] - want[ok]) / np.maximum(np.abs(want[ok]), 1)).max(initial=0))
+        assert worst < 1e-6, (kind, worst)  # |diff| / max(|x|, 1): float32 and 7-digit text
+        return len(sids), worst
+
+    pg.evaluate('window.__selectRow(4242)'); pg.wait_for_selector('#dlsum1')
+    for sel, kind in [('#dlsum1', 'summary')] + ([('#dlsamp1', 'samples')] if K else []):
+        hdr, body = grab(sel); n, w = check(hdr, body, kind)
+        assert n == 1 and len(body) == (K if kind == 'samples' else 1), (kind, n, len(body))
+        print(f'one star {kind}: {len(body)} rows, max rel diff {w:.1e}')
+    pg.on('dialog', lambda dl: dl.accept())  # selection > MAX_RECORDS: accept the random subsample
+    npass = pg.evaluate('window.__S.keep.length')
+    for sel, kind in [('#dlsum', 'summary')] + ([('#dlsamp', 'samples')] if K else []):
+        t1 = time.time(); hdr, body = grab(sel, gz=kind == 'samples'); n, w = check(hdr, body, kind)
+        assert n == min(npass, 5000), (kind, n, npass)
+        print(f'filtered {kind}: {n} of {npass} stars, {len(body)} rows, {time.time() - t1:.1f} s, max rel diff {w:.1e}; status:', pg.inner_text('#status'))
     pg.emulate_media(color_scheme='dark'); time.sleep(0.3)
     pg.evaluate('window.__selectRow(4242)'); time.sleep(1)
     pg.screenshot(path=os.path.join(out, 'dark.png'), full_page=True)
