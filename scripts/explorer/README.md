@@ -17,6 +17,12 @@ The page and these scripts are adapted from code by Jason L. Sanders, used with 
 - Rows are in a random order. The page loads the first 500,000 rows of each column. "Load more" extends this to 1M, 2M, then all rows.
   - Plots, filters, lassos, counts and the CSV download use the loaded rows only.
   - Search and the star panel use all rows. They read single records with Range requests.
+- Downloads use the stars that pass the filters and the lasso selection (loaded rows only):
+  - *table (CSV)*: the plotted columns (`cat/`). No limit.
+  - *summary (CSV)*: DECIMA percentiles, diagnostics and inputs. *samples (CSV.gz)*: the stored posterior samples, as
+    the page decodes them. Both read `records.bin`, 1 Range request per star, so the page caps them at 5,000 stars
+    (`MAX_RECORDS` in `app.js`). Above the cap, the page offers a random 5,000.
+  - The star panel downloads the summary or samples of 1 star.
 - A dataset without posterior samples (`n_keep = 0`) shows no corner plot.
 
 ## Build a dataset

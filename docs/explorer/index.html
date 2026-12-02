@@ -102,8 +102,11 @@ footer { color: var(--muted); font-size: 12px; padding: 4px 20px 20px; }
   <span class="sep"></span>
   <button id="lasso" title="Draw a loop in the Kiel, CMD or sky view; loops in several views combine (AND)">◌ lasso select</button>
   <span id="selbar" hidden><button id="clearsel">clear selection</button>
-  <label><input type="checkbox" id="hideunsel"> hide unselected</label>
-  <button id="dlsel">download selection (CSV)</button></span>
+  <label><input type="checkbox" id="hideunsel"> hide unselected</label></span>
+  <span class="muted" title="Stars that pass the filters and the lasso selection, among the loaded stars">download:</span>
+  <button id="dlsel" title="Plotted columns (medians, errors, inputs, kinematics) of all stars that pass">table (CSV)</button>
+  <button id="dlsum" title="DECIMA percentiles, diagnostics and inputs. Up to 5,000 stars (1 request per star)">summary (CSV)</button>
+  <button id="dlsamp" title="DECIMA posterior samples (all stored draws per star). Up to 5,000 stars (1 request per star)">samples (CSV.gz)</button>
   <button id="copylink" title="Copy a link that reproduces the dataset, filters, panels, lassos and selected star">🔗 copy link</button>
 </div>
 <main>

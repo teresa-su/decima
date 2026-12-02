@@ -363,14 +363,72 @@ async function rowSourceIds() {
   if (!S.rowSid || S.rowSid.length !== S.N) S.rowSid = new BigInt64Array(await fetchRange(`${BASE}/cat/source_id.i64`, 0, 8 * S.N));
   return S.rowSid;
 }
+// ---------- downloads ----------
+// table: display columns of the loaded rows (no requests per star). summary / samples: the DECIMA record of each star
+// from records.bin, one Range request per star, so at most MAX_RECORDS stars.
+const MAX_RECORDS = 5000;
+const num = (x) => Number.isFinite(x) ? String(+x.toPrecision(7)) : '';  // float32 -> short text
+const selectedRows = () => S.keep.filter(r => !S.selMask || S.selMask[r]);
+const selNote = (n, of) => `${n.toLocaleString()}${of > n ? ` (random subsample) of ${of.toLocaleString()}` : ''} stars that pass the filters and selection, ` +
+  `among ${S.N.toLocaleString()} loaded of ${S.Ntot.toLocaleString()}`;
+function save(blob, name) {
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+}
 async function downloadSelection() {
-  const rows = S.keep.filter(r => !S.selMask || S.selMask[r]);
+  const rows = selectedRows();
   const cols = S.meta.cat.filter(c => c !== 'failed');
   await Promise.all(cols.map(loadCol)); const sid = await rowSourceIds();
-  const out = [`# DECIMA medians and errors, ${S.meta.name}, ${rows.length} stars`, ['source_id', ...cols].join(',')];
+  const out = [`# DECIMA medians and errors, ${S.meta.name}, ${selNote(rows.length, rows.length)}`, ['source_id', ...cols].join(',')];
   for (const r of rows) out.push([sid[r].toString(), ...cols.map(c => Number.isFinite(S.col[c][r]) ? S.col[c][r].toPrecision(6) : '')].join(','));
-  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([out.join('\n')], { type: 'text/csv' }));
-  a.download = `decima_${S.meta.id}_selection.csv`; a.click(); URL.revokeObjectURL(a.href);
+  save(new Blob([out.join('\n')], { type: 'text/csv' }), `decima_${S.meta.id}_selection.csv`);
+}
+async function fetchRecords(rows) {  // 16 requests in parallel; each one is tried twice
+  const out = new Array(rows.length); let next = 0, done = 0;
+  const get = (r) => fetchRecord(BASE, S.meta, r).catch(() => new Promise(t => setTimeout(t, 1000)).then(() => fetchRecord(BASE, S.meta, r)));
+  await Promise.all(Array.from({ length: Math.min(16, rows.length) }, async () => {
+    while (next < rows.length) {
+      const i = next++; out[i] = await get(rows[i]);
+      if (++done % 100 === 0) setStatus(`fetching ${done.toLocaleString()} of ${rows.length.toLocaleString()} stars…`);
+    }
+  }));
+  return out;
+}
+async function downloadRecords(rows, kind, file, note) {  // kind: 'summary' or 'samples'
+  const m = S.meta, recs = await fetchRecords(rows);
+  let parts;
+  if (kind === 'summary') {
+    parts = [`# DECIMA summary (posterior percentiles, diagnostics, inputs as given to DECIMA), ${m.name}, ${note}\n`,
+      ['source_id', ...m.info].join(',') + '\n', ...recs.map(r => [r.sid, ...m.info.map(k => num(r.info[k]))].join(',') + '\n')];
+  } else {
+    parts = [`# DECIMA posterior samples (${m.n_keep} per star, ${m.bits}-bit quantised per star and quantity), ${m.name}, ${note}\n`,
+      ['source_id', 'sample', ...m.stored, 'age_gyr', 'distance_pc'].join(',') + '\n',
+      ...recs.map(r => {
+        const s = r.samples, out = [];
+        for (let j = 0; j < m.n_keep; j++) out.push([r.sid, j, ...m.stored.map(n => num(s[n][j])), num(10 ** (s.log_age[j] - 9)), num(10 ** s.log_distance[j])].join(','));
+        return out.join('\n') + '\n';
+      })];
+  }
+  let blob = new Blob(parts, { type: 'text/csv' });
+  if (kind === 'samples' && rows.length > 1) {  // 400 rows per star: gzip (about 3x smaller; pandas reads .csv.gz)
+    blob = await new Response(blob.stream().pipeThrough(new CompressionStream('gzip'))).blob(); file += '.gz';
+  }
+  save(blob, file);
+  return blob.size;
+}
+async function downloadSelected(kind) {
+  const all = selectedRows(), n = all.length;
+  if (!n) { setStatus('no stars pass the filters and selection'); return; }
+  if (n > MAX_RECORDS && !confirm(`${n.toLocaleString()} stars pass the filters and selection.\n` +
+    `The ${kind} download takes 1 request per star, so it is limited to ${MAX_RECORDS.toLocaleString()} stars.\n` +
+    `Download a random ${MAX_RECORDS.toLocaleString()} of the ${n.toLocaleString()} stars?`)) return;
+  const rows = all.subarray(0, MAX_RECORDS);  // rows are in random order, so the first ones are a random subsample
+  const btns = [$('dlsum'), $('dlsamp')]; btns.forEach(b => { b.disabled = true; });
+  try {
+    const bytes = await downloadRecords(rows, kind, `decima_${S.meta.id}_${kind}.csv`, selNote(rows.length, n));
+    setStatus(`${kind} of ${rows.length.toLocaleString()} stars saved (${(bytes / 1e6).toFixed(1)} MB)`);
+  } catch (e) { setStatus(`${kind} download failed: ${e.message}`); }
+  finally { btns.forEach(b => { b.disabled = false; }); }
 }
 
 // ---------- shareable state in the URL ----------
@@ -478,7 +536,8 @@ async function selectRow(row) {
   const ess = I.ess_frac * S.meta.decima_config.n_latent_x * S.meta.decima_config.n_theta, hasS = S.meta.n_keep > 0;
   let h = `<h2>Gaia DR3 ${sid}</h2>
   <div class="links">row ${row} · <a href="https://simbad.cds.unistra.fr/simbad/sim-id?Ident=Gaia+DR3+${sid}" target="_blank" rel="noopener">SIMBAD</a>
-  ${hasS ? `· <a href="#" id="dlcsv">download samples (CSV)</a> · <a href="#" id="wide">${document.querySelector('main').classList.contains('wide') ? 'smaller' : 'larger'} corner plot</a>` : ''} · fetched in ${dt.toFixed(0)} ms</div>
+  · download <a href="#" id="dlsum1">summary</a>${hasS ? ' / <a href="#" id="dlsamp1">samples</a>' : ''} (CSV)
+  ${hasS ? `· <a href="#" id="wide">${document.querySelector('main').classList.contains('wide') ? 'smaller' : 'larger'} corner plot</a>` : ''} · fetched in ${dt.toFixed(0)} ms</div>
   <div>${failed ? '<span class="flag bad">failed — do not use</span>' : ''}${I.ess_frac < 0.01 ? '<span class="flag bad">low ESS</span>' : ''}
   <span class="flag">ESS ≈ ${ess.toFixed(0)} (${f(I.ess_frac, 3)})</span><span class="flag">bands ${bands}</span>${I.par_valid > 0 ? '<span class="flag">parallax used in stage 2</span>' : ''}</div>`;
   if (!hasS) h += '<div class="empty">Summary only: this dataset has no posterior samples.</div>';
@@ -514,13 +573,12 @@ async function selectRow(row) {
   }
   S.redraw = () => selectRow(row);
   if (hasS) $('wide').onclick = (e) => { e.preventDefault(); document.querySelector('main').classList.toggle('wide'); S.redraw(); };
-  if (hasS) $('dlcsv').onclick = (e) => {
-    e.preventDefault();
-    const names = S.meta.stored, rows = ['# DECIMA posterior samples, Gaia DR3 ' + sid + ` (${S.meta.bits}-bit quantised)`, names.join(',') + ',age_gyr,distance_pc'];
-    for (let j = 0; j < S.meta.n_keep; j++) rows.push(names.map(n => s[n][j].toPrecision(6)).join(',') + ',' + (10 ** (s.log_age[j] - 9)).toPrecision(5) + ',' + (10 ** s.log_distance[j]).toPrecision(6));
-    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([rows.join('\n')], { type: 'text/csv' }));
-    a.download = `decima_${sid}.csv`; a.click(); URL.revokeObjectURL(a.href);
-  };
+  for (const kind of hasS ? ['summary', 'samples'] : ['summary']) {
+    $(kind === 'summary' ? 'dlsum1' : 'dlsamp1').onclick = (e) => {
+      e.preventDefault();
+      downloadRecords([row], kind, `decima_${sid}_${kind}.csv`, `Gaia DR3 ${sid}`).catch(err => setStatus(`download failed: ${err.message}`));
+    };
+  }
   showCounts();
   window.__lastRecord = rec;  // for automated round-trip tests
 }
@@ -588,6 +646,9 @@ async function main() {
   $('lasso').onclick = () => { S.lassoMode = !S.lassoMode; $('lasso').classList.toggle('on', S.lassoMode); document.querySelector('.views').classList.toggle('lassoing', S.lassoMode); };
   $('clearsel').onclick = clearSelection;
   $('dlsel').onclick = downloadSelection;
+  $('dlsum').onclick = () => downloadSelected('summary');
+  $('dlsamp').onclick = () => downloadSelected('samples');
+  $('dlsamp').hidden = !S.meta.n_keep;
   $('more').onclick = loadMore;
   $('search').onsubmit = (e) => { e.preventDefault(); findSourceId($('sid').value); };
   if (location.hash.length > 1) findSourceId(location.hash.slice(1));
