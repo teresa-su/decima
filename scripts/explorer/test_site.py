@@ -1,0 +1,112 @@
+"""Headless browser test of the page against one dataset (local serve.py or the public bucket).
+usage: PLAYWRIGHT_BROWSERS_PATH=... python test_site.py URL DATASET_DIR OUT_DIR
+DATASET_DIR is the local copy of the dataset version the page serves (e.g. explorer_data/apogee_dr19/v1).
+SITE_DIR=docs/explorer (environment) serves the page from local files at URL, so a page that is not deployed yet can be
+tested at its real address, e.g. https://teresa-su.github.io/decima/explorer/ (real cross-origin requests to the bucket).
+"""
+import json, os, sys, time
+import numpy as np
+from playwright.sync_api import sync_playwright
+
+url, data, out = sys.argv[1], sys.argv[2], sys.argv[3]
+SITE = os.environ.get('SITE_DIR')
+
+
+def route_site(pg):
+    if SITE:
+        pg.route(url + '**', lambda r: r.fulfill(path=os.path.join(SITE, r.request.url[len(url):].split('?')[0].split('#')[0] or 'index.html')))
+os.makedirs(out, exist_ok=True)
+meta = json.load(open(os.path.join(data, 'meta.json')))  # data = one dataset dir
+R, H, NQ, K, N = meta['record_bytes'], meta['header_bytes'], len(meta['stored']), meta['n_keep'], meta['N']
+AGE = 8 + 8 * NQ + 4 * meta['info'].index('age_p50')
+mm = np.memmap(os.path.join(data, meta['records']), np.uint8, 'r').reshape(-1, R)
+
+
+def py_decode(row):
+    r = np.asarray(mm[row])
+    lo = r[8:8 + 4 * NQ].copy().view('<f4').astype(np.float64)
+    hi = r[8 + 4 * NQ:8 + 8 * NQ].copy().view('<f4').astype(np.float64)
+    q = r[H:H + NQ * K].reshape(NQ, K).astype(np.float64)
+    return int(r[:8].copy().view('<i8')[0]), lo[:, None] + q * ((hi - lo)[:, None] / 255), float(r[AGE:AGE + 4].copy().view('<f4')[0])
+
+
+with sync_playwright() as p:
+    b = p.chromium.launch(args=['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'])
+    pg = b.new_page(viewport={'width': 1500, 'height': 980}, device_scale_factor=1)
+    route_site(pg)
+    logs = []
+    pg.on('console', lambda m: logs.append(f'{m.type}: {m.text}'))
+    pg.on('pageerror', lambda e: logs.append(f'pageerror: {e}'))
+    t0 = time.time()
+    pg.goto(f"{url}?ds={meta['id']}&stride=40")
+    pg.wait_for_function('window.__ready === true', timeout=120000)
+    print(f'ready in {time.time() - t0:.1f} s; status:', pg.inner_text('#status'))
+    pg.screenshot(path=os.path.join(out, 'load.png'))
+
+    # click near the red-clump in the Kiel view
+    box = pg.locator('#v-kiel .deck').bounding_box()
+    pg.mouse.click(box['x'] + box['width'] * 0.62, box['y'] + box['height'] * 0.55)
+    try:
+        pg.wait_for_selector('#star h2', timeout=10000)
+        print('kiel click ->', pg.inner_text('#star h2'))
+    except Exception:
+        print('kiel click: no star picked')
+    time.sleep(0.5)
+    pg.screenshot(path=os.path.join(out, 'kiel_click.png'), full_page=True)
+
+    # round trip on 20 random rows (any row: records are fetched by byte range, not from the loaded prefix)
+    rng = np.random.default_rng(3); rows = rng.choice(N, 20, replace=False)
+    worst = 0.0
+    for row in rows:
+        js = pg.evaluate(f'''async () => {{ await window.__selectRow({int(row)}); const r = window.__lastRecord;
+            return {{ sid: r.sid.toString(), age: r.info.age_p50, s: {json.dumps(meta["stored"])}.map(n => Array.from(r.samples[n])) }}; }}''')
+        sid, x, age = py_decode(int(row))
+        assert int(js['sid']) == sid, (js['sid'], sid)
+        assert np.array_equal([np.nan if js['age'] is None else js['age']], [age], equal_nan=True), (js['age'], age)
+        if K:
+            xs = np.array(js['s'])
+            ok = np.isfinite(x)
+            d = np.abs(xs[ok] - x[ok]) / np.maximum(1e-12, np.abs(x[ok]) + 1e-6)
+            worst = max(worst, d.max() if d.size else 0)
+            assert np.array_equal(np.isfinite(xs), ok)
+    print(f'round trip 20 rows: sid and age_p50 exact; samples max rel diff {worst:.2e}' if K else 'round trip 20 rows: sid and age_p50 exact (summary only)')
+
+    # source_id search, inside and outside the loaded rows
+    for row in (12345, N - 1):
+        sid = py_decode(row)[0]
+        pg.fill('#sid', str(sid)); t1 = time.time(); pg.click('#search button')
+        pg.wait_for_function(f'window.__S.sel === {row} && document.querySelector("#star h2") && document.querySelector("#star h2").textContent.includes("{sid}")', timeout=30000)
+        print(f'search row {row} ({"loaded" if row < pg.evaluate("window.__S.N") else "not loaded"}) -> found in {time.time() - t1:.2f} s')
+
+    # load more
+    if pg.is_visible('#more'):
+        n0 = pg.evaluate('window.__S.N'); t1 = time.time(); pg.click('#more')
+        pg.wait_for_function(f'window.__S.N > {n0} && !document.querySelector("#status").textContent.startsWith("loading")', timeout=120000)
+        print(f'load more {n0} -> {pg.evaluate("window.__S.N")} in {time.time() - t1:.1f} s; status:', pg.inner_text('#status'))
+    sid = py_decode(12345)[0]
+    pg.fill('#sid', str(sid)); t1 = time.time(); pg.click('#search button')
+    pg.wait_for_function(f'document.querySelector("#star h2") && document.querySelector("#star h2").textContent.includes("{sid}")', timeout=30000)
+    print(f'search {sid} -> found in {time.time() - t1:.2f} s (incl. id index load)')
+    time.sleep(0.5)
+    pg.screenshot(path=os.path.join(out, 'search.png'), full_page=True)
+    pg.fill('#sid', '123'); pg.click('#search button'); time.sleep(0.5)
+    print('bad id ->', pg.inner_text('#status'))
+    pg.emulate_media(color_scheme='dark'); time.sleep(0.3)
+    pg.evaluate('window.__selectRow(4242)'); time.sleep(1)
+    pg.screenshot(path=os.path.join(out, 'dark.png'), full_page=True)
+    print('\n'.join(l for l in logs if 'error' in l.lower())[:3000] or 'no console errors')
+    b.close()
+
+# smoothing on/off for two stars (datasets with samples only)
+if K:
+    with sync_playwright() as p:
+        b = p.chromium.launch(args=['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'])
+        pg = b.new_page(viewport={'width': 1500, 'height': 980}, device_scale_factor=1)
+        route_site(pg)
+        pg.goto(f"{url}?ds={meta['id']}&stride=200"); pg.wait_for_function('window.__ready === true', timeout=120000)
+        for sid in [str(py_decode(r)[0]) for r in (0, 1)]:
+            for sm in (True, False):
+                pg.set_checked('#smooth', sm)
+                pg.evaluate(f'window.__findSourceId("{sid}")'); time.sleep(1.2)
+                pg.locator('#corner').screenshot(path=os.path.join(out, f'corner_{sid}_{"smooth" if sm else "raw"}.png'))
+        b.close()

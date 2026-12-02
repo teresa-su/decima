@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DECIMA Posterior Explorer</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root {
+  --bg: #f6f5f1; --panel: #ffffff; --ink: #1d2330; --muted: #6b7180; --rule: #dcdad3;
+  --accent: #2c5d8f; --hl: #d0452f; --plotbg: #fbfaf7;
+  --font-sans: 'IBM Plex Sans', system-ui, sans-serif; --font-mono: 'IBM Plex Mono', ui-monospace, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #12151b; --panel: #1a1e26; --ink: #e6e8ec; --muted: #9298a5; --rule: #2e3440;
+  --accent: #79a8d8; --hl: #ff7a5c; --plotbg: #151920; } }
+:root[data-theme="dark"] {
+  --bg: #12151b; --panel: #1a1e26; --ink: #e6e8ec; --muted: #9298a5; --rule: #2e3440;
+  --accent: #79a8d8; --hl: #ff7a5c; --plotbg: #151920; }
+* { box-sizing: border-box; }
+.banner { padding: 6px 20px; font-size: 13px; color: var(--ink); background: color-mix(in srgb, var(--hl) 14%, var(--bg)); border-bottom: 1px solid var(--rule); }
+.banner a { color: inherit; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.45 var(--font-sans); }
+header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 24px; padding: 14px 20px 10px; border-bottom: 1px solid var(--rule); }
+header h1 { font-size: 18px; font-weight: 600; margin: 0; letter-spacing: 0.01em; }
+header .sub { color: var(--muted); font-size: 13px; }
+.controls { display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center; padding: 10px 20px; border-bottom: 1px solid var(--rule); font-size: 13px; }
+.controls label { color: var(--muted); display: inline-flex; align-items: center; gap: 6px; }
+input, select, button { font: inherit; color: var(--ink); background: var(--panel); border: 1px solid var(--rule); border-radius: 4px; padding: 4px 8px; }
+select#dataset { max-width: 340px; }
+input[type=search] { width: 230px; font-family: var(--font-mono); }
+button { cursor: pointer; } button:hover { border-color: var(--accent); }
+#status { color: var(--muted); font-family: var(--font-mono); font-size: 12px; margin-left: auto; }
+main { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(380px, 1fr); gap: 16px; padding: 16px 20px; }
+.views { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; align-content: start; }
+main { align-items: start; }
+.view { position: relative; background: var(--plotbg); border: 1px solid var(--rule); border-radius: 6px; height: 340px; overflow: hidden; }
+.view .title { position: absolute; top: 6px; left: 10px; font-size: 12px; font-weight: 500; color: var(--muted); z-index: 2; pointer-events: none; }
+.view .deck { position: absolute; left: 44px; right: 8px; top: 24px; bottom: 32px; }
+.view.v3d .deck { left: 0; right: 0; top: 0; bottom: 0; }
+.view svg.axes { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 1; }
+.axes text { fill: var(--muted); font: 10px var(--font-mono); }
+.axes .lab { fill: var(--ink); font: 11px var(--font-sans); }
+.axes line { stroke: var(--muted); }
+.ctl-title { font-weight: 600; color: var(--ink); }
+.sep { flex: 1; }
+.filter { display: inline-flex; align-items: center; gap: 4px; padding: 3px 6px; border: 1px solid var(--rule); border-radius: 4px; background: var(--panel); }
+.filter input { width: 84px; } .filter .hint { color: var(--muted); font: 11px var(--font-mono); margin: 0 4px; }
+.filter button { padding: 0 6px; border: none; color: var(--muted); }
+button.on { background: var(--accent); color: var(--panel); border-color: var(--accent); }
+.views.lassoing .view:not(.v3d) svg.axes { pointer-events: auto; cursor: crosshair; }
+.axes path.lasso { fill: none; stroke: var(--hl); stroke-width: 1.5; stroke-dasharray: 4 3; }
+.vctl { position: absolute; top: 3px; left: 8px; right: 8px; z-index: 2; display: flex; gap: 4px; align-items: center; font-size: 12px; color: var(--muted); }
+.vctl select { font-size: 12px; padding: 1px 4px; max-width: 46%; min-width: 0; flex: 0 1 auto; }
+.vctl select:not([hidden]) ~ select:not([hidden]) { max-width: 31%; }
+.vctl:has(select:nth-of-type(2):not([hidden])) select { max-width: 31%; }
+.muted { color: var(--muted); }
+.legend { display: flex; align-items: center; gap: 8px; font-family: var(--font-mono); font-size: 11px; color: var(--muted); }
+.legend canvas { width: 140px; height: 10px; border-radius: 2px; }
+#star { background: var(--panel); border: 1px solid var(--rule); border-radius: 6px; padding: 14px 16px; min-height: 300px; }
+#star h2 { font-size: 15px; font-weight: 600; margin: 0 0 2px; font-family: var(--font-mono); }
+#star .links { font-size: 12px; color: var(--muted); margin-bottom: 10px; }
+#star a { color: var(--accent); }
+#corner { width: 100%; display: block; margin: 6px 0 10px; }
+main.wide #star { grid-column: 1 / -1; grid-row: 2; }
+main.wide #corner { max-width: 960px; }
+table { border-collapse: collapse; width: 100%; font-size: 12px; margin: 8px 0; }
+th, td { padding: 3px 6px; text-align: right; border-bottom: 1px solid var(--rule); font-variant-numeric: tabular-nums; }
+th:first-child, td:first-child { text-align: left; }
+th { color: var(--muted); font-weight: 500; }
+td { font-family: var(--font-mono); }
+.flag { display: inline-block; padding: 1px 6px; border-radius: 3px; font-size: 11px; margin-right: 4px; border: 1px solid var(--rule); }
+.flag.bad { color: var(--hl); border-color: var(--hl); }
+.empty { color: var(--muted); padding: 40px 0; text-align: center; }
+.cols2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 16px; }
+footer { color: var(--muted); font-size: 12px; padding: 4px 20px 20px; }
+@media (max-width: 980px) { main { grid-template-columns: 1fr; } }
+@media (max-width: 640px) { .views { grid-template-columns: 1fr; } main, header, .controls { padding-left: 16px; padding-right: 16px; } .cols2 { grid-template-columns: 1fr; } input[type=search] { width: 100%; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>DECIMA Posterior Explorer</h1>
+  <span class="sub" id="subtitle">Ages, distances and extinctions with full posteriors</span>
+</header>
+<div class="banner">Preliminary results. Not for citation or redistribution. Questions: <a href="https://github.com/teresa-su/decima/issues">GitHub issues</a>.</div>
+<div class="controls">
+  <label>Dataset <select id="dataset"></select></label>
+  <form id="search"><input type="search" id="sid" placeholder="Gaia DR3 source_id" inputmode="numeric" autocomplete="off"> <button>Find</button></form>
+  <label>Colour by <select id="colorby"></select></label>
+  <span class="legend"><span id="lmin"></span><canvas id="lbar" width="140" height="10"></canvas><span id="lmax"></span></span>
+  <label><input type="checkbox" id="hidefail" checked> hide failed</label>
+  <label><input type="checkbox" id="smooth" checked> smooth posteriors</label>
+  <label>age axis <select id="ageaxis"><option value="lin">Gyr</option><option value="log">log</option></select></label>
+  <button id="more" hidden></button>
+  <span id="status">loading…</span>
+</div>
+<div class="controls" id="filters">
+  <span class="ctl-title">Filters</span>
+  <button id="addfilter">+ add filter</button>
+  <span class="sep"></span>
+  <button id="lasso" title="Draw a loop in the Kiel, CMD or sky view; loops in several views combine (AND)">◌ lasso select</button>
+  <span id="selbar" hidden><button id="clearsel">clear selection</button>
+  <label><input type="checkbox" id="hideunsel"> hide unselected</label>
+  <button id="dlsel">download selection (CSV)</button></span>
+  <button id="copylink" title="Copy a link that reproduces the dataset, filters, panels, lassos and selected star">🔗 copy link</button>
+</div>
+<main>
+  <section class="views">
+    <div class="view" id="v-kiel"><span class="title">Kiel diagram</span></div>
+    <div class="view" id="v-cmd"><span class="title">Colour–magnitude (DECIMA distance, no dereddening)</span></div>
+    <div class="view" id="v-sky"><span class="title">Sky (Galactic)</span></div>
+    <div class="view v3d" id="v-3d"><span class="title">Galactocentric 3-D (kpc; drag to rotate)</span></div>
+    <div class="view" id="v-c1"></div>
+    <div class="view" id="v-c2"></div>
+  </section>
+  <section id="star"><div class="empty">Click a star in any view, or search by source_id.</div></section>
+</main>
+<footer id="foot"></footer>
+<script src="https://cdn.jsdelivr.net/npm/deck.gl@8.9.36/dist.min.js"></script>
+<script type="module" src="app.js"></script>
+</body>
+</html>

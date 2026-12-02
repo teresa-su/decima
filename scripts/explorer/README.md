@@ -1,0 +1,115 @@
+# Catalogue explorer: build and publish
+
+The explorer is a static page in [`docs/explorer/`](../../docs/explorer/). The docs workflow publishes it at
+`https://teresa-su.github.io/decima/explorer/`. It is not in the docs navigation.
+
+The data is not in git. It is on a public Cloudflare R2 bucket. The page reads it with HTTP Range requests.
+
+The page and these scripts are adapted from code by Jason L. Sanders, used with his permission.
+
+## How the page reads data
+
+- `R2_URL` at the top of [`app.js`](../../docs/explorer/app.js) is the bucket URL. On `localhost`, the page reads `./data` instead.
+- `<root>/datasets.json` is the dataset menu. Each entry has:
+  - `id`: the public name, used in links (`?ds=<id>`).
+  - `path`: the folder in the bucket, for example `apogee_dr19/v1`.
+- Each dataset folder holds `meta.json`, `records.bin` (one fixed-size record per star) and `cat/` (one float32 file per column).
+- Rows are in a random order. The page loads the first 500,000 rows of each column. "Load more" extends this to 1M, 2M, then all rows.
+  - Plots, filters, lassos, counts and the CSV download use the loaded rows only.
+  - Search and the star panel use all rows. They read single records with Range requests.
+- A dataset without posterior samples (`n_keep = 0`) shows no corner plot.
+
+## Build a dataset
+
+All steps run on the machine with the DECIMA outputs. Use a Python with numpy, astropy and h5py, for example the
+`decima` venv. `add_kinematics.py` also needs `agama`. `fetch_kin.py` needs WSDB access.
+
+```sh
+S=scripts/explorer; DATA=../explorer_data          # DATA: local copy of the bucket, outside git
+
+# 1. pack the DECIMA run (RAW holds summary.fits, config.json and, if present, samples.h5)
+python $S/pack.py RAW INPUT.fits $DATA/_work/<id> --cols cols.json --name "..." --description "..." [--extra ruwe] [--no-samples]
+# 2. optional: Galactocentric kinematics (needs samples: it uses distance draws)
+python $S/fetch_kin.py kin.fits; python $S/add_kinematics.py $DATA/_work/<id> kin.fits
+# 3. random row order + search index; self-checks; writes the version folder
+python $S/shuffle.py $DATA/_work/<id> $DATA/<id>/v1
+# 4. dataset menus: all datasets for local tests, public ones for the bucket
+python $S/make_index.py $DATA <id>/v1 [<id2>/v1 ...]
+python $S/make_index.py $DATA <public id>/v1 [...] --out $DATA/datasets.public.json
+```
+
+## Never overwrite a published file
+
+Browsers keep data files in their cache. If you replace `records.bin` but a browser keeps old `cat/` files, the page shows
+the wrong star's results, with no error. So:
+
+- Put new data in a new version folder (`<id>/v2`). `shuffle.py` refuses to write into a folder that exists.
+- Point the `path` in `datasets.json` to the new folder. The public `id` and the shared links do not change.
+- `datasets.json` is the only file that you replace. Upload it with `no-cache` (see below).
+
+## Test locally
+
+```sh
+python $S/serve.py docs/explorer 8793 $DATA       # page at http://localhost:8793/, data at /data/
+# from your laptop: ssh -L 8793:localhost:8793 <host>, then open http://localhost:8793/
+```
+
+Browser tests (Playwright, Chromium):
+
+```sh
+uv venv pw && uv pip install -p pw/bin/python playwright numpy astropy
+PLAYWRIGHT_BROWSERS_PATH=$PWD/pwb pw/bin/playwright install chromium
+PLAYWRIGHT_BROWSERS_PATH=$PWD/pwb pw/bin/python $S/test_site.py http://localhost:8793/ $DATA/<id>/v1 shots/
+PLAYWRIGHT_BROWSERS_PATH=$PWD/pwb pw/bin/python $S/test_select.py http://localhost:8793/ shots/
+```
+
+`test_site.py` checks: load time, a click, 20 records against the local files, search for a loaded and a not-loaded star,
+"load more", and a bad id. To test the public page, give the public URL and the local copy of the same dataset version.
+
+## Set up Cloudflare R2 (one time)
+
+1. Make a Cloudflare account. Open **R2 Object Storage** and turn on R2. R2 asks for a payment method, but the free tier
+   covers this use. Check the current limits on Cloudflare's R2 pricing page. Downloads (egress) are free.
+   Each Range request counts as one read operation.
+2. Make a bucket, for example `decima-explorer`.
+3. Bucket **Settings → Public Development URL → Enable** (older name: "R2.dev subdomain"). Copy the URL (`https://pub-<hash>.r2.dev`).
+   Cloudflare rate-limits `r2.dev` and says it is not for production. Later, connect a custom domain in the same section.
+4. Bucket **Settings → CORS policy → Add**, and paste:
+
+   ```json
+   [
+     {
+       "AllowedOrigins": ["https://teresa-su.github.io"],
+       "AllowedMethods": ["GET", "HEAD"],
+       "AllowedHeaders": ["Range"],
+       "ExposeHeaders": ["Content-Range", "Content-Length", "Accept-Ranges"],
+       "MaxAgeSeconds": 86400
+     }
+   ]
+   ```
+
+5. **R2 → Manage API tokens → Create API token**: permission *Object Read & Write*, only this bucket.
+   Keep the *Access Key ID*, the *Secret Access Key* and the S3 endpoint (`https://<account id>.r2.cloudflarestorage.com`).
+6. Install rclone without root, and add the bucket as remote `r2`:
+
+   ```sh
+   curl -LO https://downloads.rclone.org/rclone-current-linux-amd64.zip && unzip rclone-current-linux-amd64.zip
+   mkdir -p ~/bin && cp rclone-*-linux-amd64/rclone ~/bin/
+   rclone config create r2 s3 provider=Cloudflare access_key_id=<KEY ID> secret_access_key=<SECRET> \
+       endpoint=https://<account id>.r2.cloudflarestorage.com acl=private
+   ```
+
+   The keys go into `~/.config/rclone/rclone.conf`. Do not commit them.
+
+## Upload
+
+```sh
+B=r2:decima-explorer
+IMM="Cache-Control: public, max-age=31536000, immutable"   # version folders never change
+rclone copy $DATA/apogee_dr19/v1 $B/apogee_dr19/v1 --header-upload "$IMM" --progress
+rclone copyto $DATA/datasets.public.json $B/datasets.json --header-upload "Cache-Control: no-cache"
+curl -sI -H 'Range: bytes=0-3' -H 'Origin: https://teresa-su.github.io' https://pub-<hash>.r2.dev/apogee_dr19/v1/cat/age.f32
+#   expect: HTTP 206, Content-Range, Access-Control-Allow-Origin
+```
+
+Then set `R2_URL` in `app.js` to the `r2.dev` URL, and push. The docs workflow publishes the page.
