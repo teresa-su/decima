@@ -7,6 +7,7 @@ OUT_DIR = DATA_DIR/<id>/<version>, which must not exist yet (published files are
   cat/source_id.i64               source_id of each row (CSV download of a selection)
   cat/source_id_sorted.i64        sorted source_ids, and cat/perm.u32 their rows
   cat/source_id_top.i64           every TOP-th sorted source_id: search reads this, then 2 small byte ranges
+  agehist.{off,bin,json}          rows permuted, if PACKED_DIR has them (popage/pack_agehist.py)
   meta.json                       id = <id>, plus shuffle_seed and id_top
 usage: python shuffle.py PACKED_DIR OUT_DIR [--seed 0]
 """
@@ -24,6 +25,26 @@ def find(top, ids_sorted, perm, sid):
     blk = ids_sorted[b * TOP:(b + 1) * TOP]
     j = np.searchsorted(blk, sid)
     return int(perm[b * TOP + j]) if j < len(blk) and blk[j] == sid else -1
+
+
+def shuffle_agehist(packed, out, order):
+    """agehist.bin holds variable-length rows at byte offsets agehist.off[N+1]: write them in the new row order."""
+    off = np.fromfile(os.path.join(packed, 'agehist.off'), '<u4').astype(np.int64)
+    assert len(off) == len(order) + 1 and off[0] == 0
+    src = np.fromfile(os.path.join(packed, 'agehist.bin'), np.uint8)
+    assert len(src) == off[-1]
+    ln = np.diff(off)[order]
+    new = np.zeros(len(order) + 1, np.int64); np.cumsum(ln, out=new[1:])
+    with open(os.path.join(out, 'agehist.bin'), 'wb') as f:
+        for s in range(0, len(order), CHUNK):  # chunks keep the gather index small
+            o, l = off[order[s:s + CHUNK]], ln[s:s + CHUNK]
+            f.write(src[np.repeat(o - np.cumsum(l) + l, l) + np.arange(l.sum())].tobytes())
+    new.astype('<u4').tofile(os.path.join(out, 'agehist.off'))
+    with open(os.path.join(packed, 'agehist.json'), 'rb') as a, open(os.path.join(out, 'agehist.json'), 'wb') as b: b.write(a.read())
+    dst = np.fromfile(os.path.join(out, 'agehist.bin'), np.uint8)
+    assert len(dst) == new[-1]
+    for r in np.random.default_rng(2).choice(len(order), min(len(order), 1000), replace=False):
+        assert np.array_equal(dst[new[r]:new[r + 1]], src[off[order[r]]:off[order[r] + 1]])
 
 
 def main():
@@ -69,6 +90,10 @@ def main():
         assert c1[r] == c0[order[r]] or (np.isnan(c1[r]) and np.isnan(c0[order[r]]))
         assert find(top, ids_sorted, perm, ids[r]) == r
     assert find(top, ids_sorted, perm, ids_sorted[0] - 1) == -1 and find(top, ids_sorted, perm, ids_sorted[-1] + 1) == -1
+
+    if os.path.exists(os.path.join(a.packed, 'agehist.off')):
+        shuffle_agehist(a.packed, a.out, order)
+        print('agehist shuffled, self-check passed')
 
     meta.update(id=os.path.basename(os.path.dirname(os.path.normpath(a.out))), shuffle_seed=a.seed, id_top=TOP)
     json.dump(meta, open(os.path.join(a.out, 'meta.json'), 'w'), indent=1)

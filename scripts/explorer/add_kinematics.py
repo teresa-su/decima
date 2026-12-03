@@ -8,9 +8,12 @@ Frame: McMillan (2017) potential (agama data/McMillan17.ini); R0 = 8.21 kpc, z_s
 v_sun = (U, V + v_c, W) = (11.1, 12.24 + 233.1, 7.25) km/s (Schoenrich+10, McMillan 2017 v_c).
 Signs: x from the Sun towards the Galactic centre is negative X (Sun at X = -R0); vR > 0 outwards;
 vphi > 0 and Lz = R vphi > 0 for prograde (Galactic-rotation) orbits. E in km^2 s^-2.
-RV: APOGEE v_rad (Astra; error 0.5 km/s where Astra gives 0), else Gaia DR3 radial_velocity; stars with neither get NaN kinematics.
+Actions J_R, J_z (kpc km/s; J_phi = Lz): agama Staeckel fudge in the same potential; unbound draws (E >= 0) -> NaN.
+KIN.fits (generic; written by fetch_kin.py / kin_dr4.py): source_id (sorted), pmra, pmra_error, pmdec, pmdec_error,
+pmra_pmdec_corr, rv, rv_error, rv_src, rv_scatter. Stars without RV get NaN kinematics.
 
-usage: python add_kinematics.py DATASET_DIR KIN.fits [--nmc 100]
+--central: one point per star at DECIMA's median distance and the catalogue PM/RV (no MC, no _err columns).
+usage: python add_kinematics.py DATASET_DIR KIN.fits [--nmc 100 | --central]
 """
 import argparse, json, os, time
 import numpy as np
@@ -23,7 +26,7 @@ R0, ZSUN = 8.21, 0.0208
 VSUN = np.array([11.1, 12.24 + 233.1, 7.25])
 K = 4.740470463533348  # km/s per (mas/yr * kpc)
 POT_FILE = os.path.join(os.path.dirname(agama.__file__), 'data', 'McMillan17.ini')
-NAMES = ['R', 'vR', 'vphi', 'vz', 'Lz', 'E']
+NAMES = ['R', 'vR', 'vphi', 'vz', 'Lz', 'E', 'JR', 'Jz']
 
 
 def icrs_to_gal():
@@ -35,7 +38,7 @@ def icrs_to_gal():
     return M.T  # for row vectors: v_gal = v_icrs @ M.T
 
 
-def kinematics(ra, dec, d_kpc, pmra, pmdec, rv, A, pot):
+def kinematics(ra, dec, d_kpc, pmra, pmdec, rv, A, pot, af=None):
     """ra, dec (n,) deg; d_kpc, pmra, pmdec, rv (n, m). Returns dict of (n, m) arrays."""
     a, b = np.radians(ra)[:, None], np.radians(dec)[:, None]
     rhat = np.stack([np.cos(b) * np.cos(a), np.cos(b) * np.sin(a), np.sin(b) * np.ones_like(a)], -1)
@@ -54,13 +57,21 @@ def kinematics(ra, dec, d_kpc, pmra, pmdec, rv, A, pot):
     ok = np.all(np.isfinite(flat), axis=1)
     phi = np.full(len(flat), np.nan); phi[ok] = pot.potential(flat[ok])
     E = 0.5 * (vX ** 2 + vY ** 2 + vZ ** 2) + phi.reshape(X.shape)
-    return dict(R=R, vR=vR, vphi=vphi, vz=vZ, Lz=Lz, E=E)
+    out = dict(R=R, vR=vR, vphi=vphi, vz=vZ, Lz=Lz, E=E)
+    if af is not None:
+        xv = np.stack([X, Y, Z, vX, vY, vZ], -1).reshape(-1, 6)
+        b = np.isfinite(xv).all(1) & (E.ravel() < 0)
+        J = np.full((len(xv), 3), np.nan); J[b] = af(xv[b])
+        J[np.isfinite(xv).all(1) & ~b] = np.inf          # unbound: counts against the median, not dropped
+        out['JR'], out['Jz'] = J[:, 0].reshape(X.shape), J[:, 1].reshape(X.shape)
+    return out
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('dataset'); ap.add_argument('kin'); ap.add_argument('--nmc', type=int, default=100)
     ap.add_argument('--chunk', type=int, default=20000)
+    ap.add_argument('--central', action='store_true')
     a = ap.parse_args()
     t0 = time.time()
     meta = json.load(open(os.path.join(a.dataset, 'meta.json')))
@@ -73,30 +84,23 @@ def main():
     T = Table.read(a.kin)
     ksid = np.asarray(T['source_id'], np.int64)
     col = lambda c: np.asarray(T[c], np.float64)
-    vrad, e_vrad = col('v_rad'), col('e_v_rad')
-    grv, e_grv = col('radial_velocity'), col('radial_velocity_error')
-    # Astra leaves e_v_rad = 0 for ~1/3 of stars (mostly single visits) although v_rad agrees with Gaia as well as
-    # elsewhere: use v_rad with a conservative 0.5 km/s there (negligible next to distance and PM errors).
-    use_ap = np.isfinite(vrad)
-    use_g = ~use_ap & np.isfinite(grv) & np.isfinite(e_grv)
-    RV = np.where(use_ap, vrad, np.where(use_g, grv, np.nan))
-    e_ap = np.where(np.isfinite(e_vrad) & (e_vrad > 0), e_vrad, 0.5)
-    ERV = np.where(use_ap, e_ap, np.where(use_g, e_grv, np.nan))
-    SRC = np.where(use_ap, 1, np.where(use_g, 2, 0)).astype(np.float32)
+    assert np.all(np.diff(ksid) > 0)
+    RV, ERV, SRC = col('rv'), col('rv_error'), col('rv_src').astype(np.float32)
     PMRA, EPMRA, PMDEC, EPMDEC, CORR = col('pmra'), col('pmra_error'), col('pmdec'), col('pmdec_error'), col('pmra_pmdec_corr')
-    RVSCAT = col('std_v_rad')
+    RVSCAT = col('rv_scatter')
 
     A = icrs_to_gal()
     agama.setUnits(mass=1, length=1, velocity=1)
     pot = agama.Potential(POT_FILE)
+    af = agama.ActionFinder(pot)
     rng = np.random.default_rng(7)
     out = {n: np.full(N, np.nan, np.float32) for n in NAMES}
-    out.update({n + '_err': np.full(N, np.nan, np.float32) for n in NAMES})
+    if not a.central: out.update({n + '_err': np.full(N, np.nan, np.float32) for n in NAMES})
     out['rv_src'] = np.zeros(N, np.float32); out['rv_scatter'] = np.full(N, np.nan, np.float32)
     out['vtot'] = np.full(N, np.nan, np.float32)
     OBS = ['pmra', 'pmdec', 'pmra_error', 'pmdec_error', 'pmra_pmdec_corr', 'rv', 'rv_error']  # for in-browser orbits
     out.update({n: np.full(N, np.nan, np.float32) for n in OBS})
-    m = a.nmc
+    m = 1 if a.central else a.nmc
     for s in range(0, N, a.chunk):
         e = min(N, s + a.chunk)
         r = np.asarray(mm[s:e])
@@ -113,14 +117,21 @@ def main():
         nan = lambda x: np.where(hit, x[jj], np.nan)
         pmra, epmra, pmdec, epmdec, corr = nan(PMRA), nan(EPMRA), nan(PMDEC), nan(EPMDEC), np.nan_to_num(nan(CORR))
         rv, erv = nan(RV), nan(ERV)
-        z1, z2, z3 = rng.standard_normal((3, e - s, m))
+        if a.central:
+            d_kpc = info[:, ii['distance_p50']].astype(np.float64)[:, None] / 1e3
+        z1, z2, z3 = np.zeros((3, e - s, m)) if a.central else rng.standard_normal((3, e - s, m))
         pa = pmra[:, None] + epmra[:, None] * z1
         pd_ = pmdec[:, None] + epmdec[:, None] * (corr[:, None] * z1 + np.sqrt(1 - corr[:, None] ** 2) * z2)
         rvs = rv[:, None] + erv[:, None] * z3
-        k = kinematics(ra, dec, d_kpc, pa, pd_, rvs, A, pot)
+        k = kinematics(ra, dec, d_kpc, pa, pd_, rvs, A, pot, af)
         for n, v in k.items():
-            p16, p50, p84 = np.nanpercentile(v, [16, 50, 84], axis=1) if np.isfinite(v).any() else (np.full(e - s, np.nan),) * 3
-            out[n][s:e] = p50; out[n + '_err'][s:e] = 0.5 * (p84 - p16)
+            if a.central:
+                p50 = v[:, 0]
+            else:
+                p16, p50, p84 = np.nanpercentile(v, [16, 50, 84], axis=1) if np.isfinite(v).any() else (np.full(e - s, np.nan),) * 3
+            out[n][s:e] = np.where(np.isfinite(p50), p50, np.nan)
+            if not a.central:
+                er = 0.5 * (p84 - p16); out[n + '_err'][s:e] = np.where(np.isfinite(er), er, np.nan)   # inf -> NaN
         out['vtot'][s:e] = np.nanmedian(np.sqrt(k['vR'] ** 2 + k['vphi'] ** 2 + k['vz'] ** 2), axis=1)
         out['rv_src'][s:e] = np.where(hit, SRC[jj], 0)
         out['rv_scatter'][s:e] = nan(RVSCAT)
@@ -149,13 +160,16 @@ def main():
         v.astype('<f4').tofile(os.path.join(a.dataset, 'cat', f'{n}.f32'))
     meta['cat'] = [c for c in meta['cat'] if c not in out] + list(out)
     meta['kinematics'] = dict(potential='McMillan (2017), agama McMillan17.ini', R0_kpc=R0, z_sun_kpc=ZSUN,
-                              v_sun_kms=VSUN.tolist(), n_mc=m, rv='APOGEE v_rad (rv_src 1), else Gaia DR3 (2), none (0)',
+                              v_sun_kms=VSUN.tolist(), n_mc=0 if a.central else m, rv='rv_src: 1 APOGEE DR19 v_rad, 2 Gaia DR3, 3 Gaia DR4, 4 GALAH DR4, 5 LAMOST DR12, 0 none',
+                              actions='JR, Jz [kpc km/s]: agama Staeckel fudge (ActionFinder), unbound draws NaN; Jphi = Lz',
                               signs='vphi, Lz > 0 prograde; vR > 0 outward; E in km^2/s^2',
-                              uncertainty='median and (p84-p16)/2 over distance posterior x PM x RV draws',
+                              uncertainty=('none: central values (median distance, catalogue PM/RV)' if a.central else
+                                           'median and (p84-p16)/2 over distance posterior x PM x RV draws'),
                               icrs_to_gal=A.tolist(), potential_grid='potentials/mcmillan17')
     json.dump(meta, open(os.path.join(a.dataset, 'meta.json'), 'w'), indent=1)
     print(f'done {time.time() - t0:.0f}s; with kinematics: {np.isfinite(out["vphi"]).sum()} of {N}; '
-          f'rv_src apogee {int((out["rv_src"] == 1).sum())}, gaia {int((out["rv_src"] == 2).sum())}')
+          f'rv_src counts (0..5) {np.bincount(out["rv_src"].astype(int), minlength=6).tolist()}; '
+          f'JR finite {int(np.isfinite(out["JR"]).sum())}')
 
 
 if __name__ == '__main__':

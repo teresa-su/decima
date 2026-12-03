@@ -55,7 +55,16 @@ button.on { background: var(--accent); color: var(--panel); border-color: var(--
 .vctl select { font-size: 12px; padding: 1px 4px; max-width: 46%; min-width: 0; flex: 0 1 auto; }
 .vctl select:not([hidden]) ~ select:not([hidden]) { max-width: 31%; }
 .vctl:has(select:nth-of-type(2):not([hidden])) select { max-width: 31%; }
+#orbit { margin-top: 10px; }
+.orbit-head { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; font-size: 13px; padding: 4px 0; border-bottom: 1px solid var(--rule); }
+.orbit-head label { color: var(--muted); display: inline-flex; gap: 4px; align-items: center; }
+.orbit-head button { padding: 1px 8px; }
 .muted { color: var(--muted); }
+.orbit-plots { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 8px 0 4px; }
+.orbit-plots canvas { width: 100%; aspect-ratio: 1; background: var(--plotbg); border-radius: 4px; }
+.orbit-plots canvas#orbRz { aspect-ratio: 1; }
+.orbit-stats { font: 12px var(--font-mono); line-height: 1.6; }
+@media (max-width: 640px) { .orbit-plots { grid-template-columns: 1fr; } }
 .legend { display: flex; align-items: center; gap: 8px; font-family: var(--font-mono); font-size: 11px; color: var(--muted); }
 .legend canvas { width: 140px; height: 10px; border-radius: 2px; }
 #star { background: var(--panel); border: 1px solid var(--rule); border-radius: 6px; padding: 14px 16px; min-height: 300px; }
@@ -74,6 +83,11 @@ td { font-family: var(--font-mono); }
 .flag.bad { color: var(--hl); border-color: var(--hl); }
 .empty { color: var(--muted); padding: 40px 0; text-align: center; }
 .cols2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 16px; }
+#popage { margin: 0 20px 16px; background: var(--panel); border: 1px solid var(--rule); border-radius: 6px; padding: 10px 14px; }
+.pophead { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; font-size: 13px; }
+.pophead label { color: var(--muted); display: inline-flex; gap: 4px; align-items: center; }
+#popcv { width: 100%; height: 300px; display: block; margin: 6px 0; }
+#popsum { font: 12px var(--font-mono); line-height: 1.6; } .popnote { font-size: 12px; margin-top: 6px; max-width: 980px; }
 footer { color: var(--muted); font-size: 12px; padding: 4px 20px 20px; }
 @media (max-width: 980px) { main { grid-template-columns: 1fr; } }
 @media (max-width: 640px) { .views { grid-template-columns: 1fr; } main, header, .controls { padding-left: 16px; padding-right: 16px; } .cols2 { grid-template-columns: 1fr; } input[type=search] { width: 100%; } }
@@ -107,6 +121,7 @@ footer { color: var(--muted); font-size: 12px; padding: 4px 20px 20px; }
   <button id="dlsel" title="Plotted columns (medians, errors, inputs, kinematics) of all stars that pass">table (CSV)</button>
   <button id="dlsum" title="DECIMA percentiles, diagnostics and inputs. Up to 5,000 stars (1 request per star)">summary (CSV)</button>
   <button id="dlsamp" title="DECIMA posterior samples (all stored draws per star). Up to 5,000 stars (1 request per star)">samples (CSV.gz)</button>
+  <button id="popbtn" title="Age distribution of the stars passing the filters and selection: stacked posteriors and the deconvolved population distribution">▤ population age</button>
   <button id="copylink" title="Copy a link that reproduces the dataset, filters, panels, lassos and selected star">🔗 copy link</button>
 </div>
 <main>
@@ -120,6 +135,20 @@ footer { color: var(--muted); font-size: 12px; padding: 4px 20px 20px; }
   </section>
   <section id="star"><div class="empty">Click a star in any view, or search by source_id.</div></section>
 </main>
+<section id="popage" hidden>
+  <div class="pophead"><span class="ctl-title">Population age (stars passing filters and selection)</span>
+    <label><input type="checkbox" id="pop_dec" checked> deconvolved</label>
+    <label><input type="checkbox" id="pop_stack" checked> stacked posteriors</label>
+    <label><input type="checkbox" id="pop_prior" checked> DECIMA prior</label>
+    <span id="popstatus" class="muted"></span></div>
+  <canvas id="popcv"></canvas>
+  <div id="popsum"></div>
+  <div class="muted popnote">Deconvolved = maximum-likelihood population age distribution: each star's posterior is divided by DECIMA's
+  marginal age prior (flat in log age × Kroupa IMF over the MIST grid, 0–20 Gyr) and the population histogram (0.25 Gyr bins) is fitted
+  by EM with light smoothing; band = 16–84 % of 20 bootstrap resamples (statistical only). Stacked = mean of the posteriors, which still
+  contains the prior and every star's uncertainty. Giant ages can pile up at the 20 Gyr grid edge; MSTO/subgiants are
+  the most reliable.</div>
+</section>
 <footer id="foot"></footer>
 <script src="https://cdn.jsdelivr.net/npm/deck.gl@8.9.36/dist.min.js"></script>
 <script type="module" src="app.js"></script>
