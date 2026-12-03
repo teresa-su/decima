@@ -1,6 +1,6 @@
 # DECIMA
 
-<img src="logo.png" alt="Project Logo" width="300">
+<img src="logo_v2.png" alt="Project Logo" width="300">
 
 Decima is the Roman Fate who measures the thread of life. DECIMA is also Distance, Extinction and Chronometry via Isochrone Modelling and Amortised Inference.
 
