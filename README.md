@@ -8,6 +8,8 @@ It infers a star's age, distance and extinction, together with its initial [Fe/H
 
 **Documentation: <https://teresa-su.github.io/decima/>** (or the `docs/` folder). Start with the [tutorial](docs/tutorial.ipynb).
 
+You can explore preliminary DR4 ages here: <https://teresa-su.github.io/decima/explorer/>
+
 ## Install
 
 ```bash
