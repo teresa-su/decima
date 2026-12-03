@@ -3,6 +3,7 @@ usage: PLAYWRIGHT_BROWSERS_PATH=... python test_site.py URL DATASET_DIR OUT_DIR
 DATASET_DIR is the local copy of the dataset version the page serves (e.g. explorer_data/apogee_dr19/v1).
 SITE_DIR=docs/explorer (environment) serves the page from local files at URL, so a page that is not deployed yet can be
 tested at its real address, e.g. https://teresa-su.github.io/decima/explorer/ (real cross-origin requests to the bucket).
+DATASETS_JSON=<file> (environment) serves that file as datasets.json, to test a new list before it is uploaded.
 """
 import json, os, sys, time
 import numpy as np
@@ -13,6 +14,8 @@ SITE = os.environ.get('SITE_DIR')
 
 
 def route_site(pg):
+    if os.environ.get('DATASETS_JSON'):  # test a dataset list before it is public (bucket datasets.json not yet replaced)
+        pg.route('**/datasets.json', lambda r: r.fulfill(path=os.environ['DATASETS_JSON'], headers={'Access-Control-Allow-Origin': '*'}))
     if SITE:
         pg.route(url + '**', lambda r: r.fulfill(path=os.path.join(SITE, r.request.url[len(url):].split('?')[0].split('#')[0] or 'index.html')))
 os.makedirs(out, exist_ok=True)
@@ -92,6 +95,39 @@ with sync_playwright() as p:
     pg.fill('#sid', '123'); pg.click('#search button'); time.sleep(0.5)
     print('bad id ->', pg.inner_text('#status'))
 
+    # population age panel: fetches agehist only for the loaded rows; stacked curve = mean of per-star histograms
+    if os.path.exists(os.path.join(data, 'agehist.off')):
+        ranges = []
+        pg.on('request', lambda r: ranges.append(r.headers.get('range')) if 'agehist.bin' in r.url else None)
+        pg.click('#popbtn'); t1 = time.time()
+        pg.wait_for_function('window.__popage.res && document.querySelector("#popsum").textContent.includes("median")', timeout=180000)
+        n_loaded, keep = pg.evaluate('window.__S.N'), np.array(pg.evaluate('Array.from(window.__S.keep)'))
+        off = np.fromfile(os.path.join(data, 'agehist.off'), '<u4'); ab = np.fromfile(os.path.join(data, 'agehist.bin'), np.uint8)
+        top = max(int(r.split('-')[1]) + 1 for r in ranges if r)
+        assert top == off[n_loaded], (top, off[n_loaded])
+        B = len(json.load(open(os.path.join(data, 'agehist.json')))['edges']) - 1; stack = np.zeros(B)
+        for r in keep:
+            st, ln = ab[off[r]], ab[off[r] + 1]; h = ab[off[r] + 2:off[r] + 2 + ln].astype(float)
+            if ln: stack[st:st + ln] += h / h.sum()
+        stack /= len(keep)
+        got = np.array(pg.evaluate('Array.from(window.__popage.res.stack)'))
+        assert np.abs(got - stack).max() < 1e-9, np.abs(got - stack).max()
+        assert 'pop=1' in pg.evaluate('location.search')
+        print(f'popage: {len(keep)} stars in {time.time() - t1:.1f} s; agehist bytes fetched up to off[{n_loaded}] = {top:,} '
+              f'of {off[-1]:,}; stacked curve matches numpy; {pg.inner_text("#popstatus")}')
+        pg.screenshot(path=os.path.join(out, 'popage.png'), full_page=True)
+
+    # orbit panel: only for datasets with kinematics (in headless software GL this can take minutes)
+    if meta.get('kinematics', {}).get('potential_grid'):
+        vphi = np.fromfile(os.path.join(data, 'cat', 'vphi.f32'), '<f4'); row = int(np.flatnonzero(np.isfinite(vphi[:1000]))[0])
+        t1 = time.time(); pg.evaluate(f'window.__selectRow({row})')
+        pg.wait_for_function('document.querySelector("#orbStats") && !document.querySelector("#orbStats").textContent.startsWith("integrating")', timeout=300000)
+        print(f'orbit row {row}: {time.time() - t1:.0f} s;', pg.inner_text('#orbStats')[:160])
+        pg.screenshot(path=os.path.join(out, 'orbit.png'), full_page=True)
+    else:
+        pg.evaluate('window.__selectRow(0)'); pg.wait_for_selector('#star h2'); time.sleep(0.5)
+        assert pg.locator('#orbit').count() == 0; print('no kinematics: orbit panel absent')
+
     # downloads: summary and samples of one star and of the filtered stars (capped at MAX_RECORDS), against the files
     import csv, gzip, io
     ids_all = np.fromfile(os.path.join(data, 'cat', 'source_id.i64'), '<i8'); order = np.argsort(ids_all)
@@ -99,7 +135,7 @@ with sync_playwright() as p:
     HI = 8 + 8 * NQ
 
     def grab(sel, gz=False):
-        with pg.expect_download(timeout=300000) as d: pg.click(sel)
+        with pg.expect_download(timeout=900000) as d: pg.click(sel)
         raw = open(d.value.path(), 'rb').read()
         rows = list(csv.reader(l for l in io.StringIO((gzip.decompress(raw) if gz else raw).decode()) if not l.startswith('#')))
         return rows[0], rows[1:]

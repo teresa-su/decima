@@ -24,6 +24,14 @@ The page and these scripts are adapted from code by Jason L. Sanders, used with 
     (`MAX_RECORDS` in `app.js`). Above the cap, the page offers a random 5,000.
   - The star panel downloads the summary or samples of 1 star.
 - A dataset without posterior samples (`n_keep = 0`) shows no corner plot.
+- *population age* panel: the age distribution of the stars that pass the filters and the lasso, from `agehist.{json,off,bin}`
+  (per-star 8-bit age histograms, made by `popage/pack_agehist.py`). The page fetches the histograms of the loaded rows
+  only (1 Range request up to `agehist.off[N_loaded]`). The fit (stacked, deconvolved by EM, bootstrap) runs in
+  `popage_worker.js`.
+- Kinematics table, J_R/J_z views and the orbit panel: only for datasets with `meta.kinematics` (from `add_kinematics.py`).
+  The orbit panel reads the potential grid `potentials/mcmillan17.{json,bin}` in the bucket.
+- `meta.gaia` (`pack.py --gaia`, default DR3) sets the Gaia release in the title, search and CSV headers. For DR4 ids,
+  SIMBAD is queried by position.
 
 ## Build a dataset
 
@@ -35,14 +43,23 @@ S=scripts/explorer; DATA=../explorer_data          # DATA: local copy of the buc
 
 # 1. pack the DECIMA run (RAW holds summary.fits, config.json and, if present, samples.h5)
 python $S/pack.py RAW INPUT.fits $DATA/_work/<id> --cols cols.json --name "..." --description "..." [--extra ruwe] [--no-samples]
-# 2. optional: Galactocentric kinematics (needs samples: it uses distance draws)
-python $S/fetch_kin.py kin.fits; python $S/add_kinematics.py $DATA/_work/<id> kin.fits
-# 3. random row order + search index; self-checks; writes the version folder
+# 2. optional: Galactocentric kinematics and actions (--central: median distance only, no _err columns)
+python $S/fetch_kin.py kin.fits; python $S/add_kinematics.py $DATA/_work/<id> kin.fits [--central]
+# 2b. optional: per-star age histograms for the population-age panel (reads RAW/samples.h5, row order = pack order).
+#     nalive.txt is the DECIMA age prior from grid_prior.py on the model grid.npz (same for the DR3 and DR4 runs).
+python $S/popage/pack_agehist.py RAW $S/popage/nalive.txt $DATA/_work/<id>
+# 3. random row order + search index (also reorders agehist.*); self-checks; writes the version folder
 python $S/shuffle.py $DATA/_work/<id> $DATA/<id>/v1
 # 4. dataset menus: all datasets for local tests, public ones for the bucket
 python $S/make_index.py $DATA <id>/v1 [<id2>/v1 ...]
 python $S/make_index.py $DATA <public id>/v1 [...] --out $DATA/datasets.public.json
 ```
+
+Current public datasets (2026-12-03):
+- `full_nologg/v4`: DECIMA DR3 (no log g). `records.bin` and `cat/` are the same as v3 (server-side copy);
+  v4 adds `agehist.*` (from `dr3_run/out/samples.h5`, reordered with the seed-0 shuffle). No kinematics yet.
+- `dr4/v1`: Jason Sanders' pack of `dr4_run/outputs` (pack.py --gaia DR4, add_kinematics.py --central with Gaia DR4 /
+  APOGEE / GALAH / LAMOST RVs, pack_agehist.py), shuffled with `shuffle.py`. The RV fetch scripts for DR4 are not in this repo.
 
 ## Never overwrite a published file
 

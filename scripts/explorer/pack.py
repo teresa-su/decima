@@ -20,6 +20,7 @@ cols.json is DECIMA's own column mapping (DECIMA name -> input-table column), so
 import argparse, json, os, time
 import numpy as np, h5py
 from astropy.table import Table
+from astropy.io import fits
 from astropy.coordinates import SkyCoord, Galactocentric
 import astropy.units as u
 
@@ -78,6 +79,7 @@ def main():
     ap.add_argument('--nmax', type=int, default=None)
     ap.add_argument('--chunk', type=int, default=10000)
     ap.add_argument('--no-samples', action='store_true', help='summary.fits only (no samples.h5): no corner plots')
+    ap.add_argument('--gaia', default='DR3', help='Gaia release of source_id (shown in the star panel)')
     a = ap.parse_args()
     os.makedirs(os.path.join(a.out, 'cat'), exist_ok=True)
     cmap = json.load(open(a.cols))
@@ -188,9 +190,10 @@ def main():
     ids[perm].astype('<i8').tofile(os.path.join(a.out, 'cat', 'source_id_sorted.i64'))
     perm.astype('<u4').tofile(os.path.join(a.out, 'cat', 'perm.u32'))
 
-    cfg = json.load(open(os.path.join(a.raw, 'config.json')))
+    cf = os.path.join(a.raw, 'config.json')    # older runs; newer ones keep it in the summary header (CONFIG)
+    cfg = json.load(open(cf)) if os.path.exists(cf) else json.loads(fits.getheader(os.path.join(a.raw, 'summary.fits'), 1)['CONFIG'])
     meta = dict(id=os.path.basename(os.path.normpath(a.out)), name=a.name, description=a.description, order=a.order,
-                N=int(N), n_keep=int(K), bits=a.bits, record_bytes=int(rec), header_bytes=int(hdr),
+                N=int(N), n_keep=int(K), gaia=a.gaia, bits=a.bits, record_bytes=int(rec), header_bytes=int(hdr),
                 records=os.path.basename(fn), stored=stored, info=names, cat=list(cat.keys()),
                 layout='int64 source_id | f32 lo[NQ] | f32 hi[NQ] | f32 info[NI] | codes quantity-major',
                 decode='x = lo + q * (hi - lo) / (2^bits - 1); log_distance = log10(pc); age = 10^(log_age-9) Gyr',
