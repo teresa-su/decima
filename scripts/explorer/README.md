@@ -66,7 +66,9 @@ Public datasets (2026-12-04; the bucket's datasets.json is the full list):
   APOGEE / GALAH / LAMOST RVs, pack_agehist.py), shuffled with `shuffle.py`. Not in the public list since 2026-12-04.
 - `dr4_nologg/v4`, `dr4_apogee/v2`, `dr4_galah/v2`, `dr4_lamost/v2` (2026-12-04): the DR4 v2 runs. Same `records.bin` and
   `cat/` as the previous version (server-side copy). The new version adds kinematics and actions (`kin_dr4.py`, then
-  `add_kinematics.py --central`) and `meta.gaia = DR4`. No `agehist.*` yet (needs each run's samples.h5).
+  `add_kinematics.py --central`) and `meta.gaia = DR4`.
+- `dr4_nologg/v5`, `dr4_apogee/v3`, `dr4_galah/v3`, `dr4_lamost/v3` (2026-12-04, live): the versions above + `agehist.*`
+  from `pack_agehist.py <dataset folder>` (8-bit draws in records.bin; no samples.h5 needed).
   `dr4_nologg/v3` is not used: `add_kinematics.py` swapped `cat/pmdec.f32` and `cat/pmra_error.f32` (fixed 2026-12-04;
   velocities and actions were correct). `dr4/v1` and `apogee_dr19/v1` on R2 have the same swap.
 
