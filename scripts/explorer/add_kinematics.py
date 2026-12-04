@@ -135,7 +135,7 @@ def main():
         out['vtot'][s:e] = np.nanmedian(np.sqrt(k['vR'] ** 2 + k['vphi'] ** 2 + k['vz'] ** 2), axis=1)
         out['rv_src'][s:e] = np.where(hit, SRC[jj], 0)
         out['rv_scatter'][s:e] = nan(RVSCAT)
-        for n, v in zip(OBS, (pmra, epmra, pmdec, epmdec, corr, rv, erv)):
+        for n, v in zip(OBS, (pmra, pmdec, epmra, epmdec, corr, rv, erv)):
             out[n][s:e] = np.where(hit, v, np.nan)
         if (s // a.chunk) % 5 == 0:
             print(f'  {e}/{N}  {time.time() - t0:.0f}s', flush=True)
