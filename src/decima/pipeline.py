@@ -32,7 +32,6 @@ class Config:
     seed: int = 22 # random seed for every draw (latent observables, theta, distance and extinction): the same inputs and seed give the same results
     # proposal and weights
     mixture_alpha: float = 0.1 # defensive mixture: fraction of each latent observable's theta draws from q(theta | x_i), the rest from q(theta | s_i); mixture_alpha * n_theta must be a whole number
-    npe_ratio_ceiling: float = 1.0 # clip the NPE ratio q(theta | s) / q(theta | x) at this per-star quantile (1.0 = no clip)
     imf_prior: bool = True # apply the IMF prior (Kroupa 2001)
     use_logg: bool = False # add the spectroscopic log g likelihood in stage 2
     # photometry, parallax and extinction
@@ -84,6 +83,9 @@ class Config:
     def from_json(cls, text: str) -> "Config":
         """Settings from the text of a settings file (`decima default-config > settings.json`). Missing settings keep their defaults."""
         d = json.loads(text)
+        if d.pop("npe_ratio_ceiling", 1.0) != 1.0: # removed setting; old files hold its default, 1.0 (no clip)
+            raise ValueError("the setting npe_ratio_ceiling was removed (the NPE ratio is no longer clipped): "
+                             "delete it from the settings file")
         valid = [f.name for f in fields(cls)]
         for k in d:
             if k not in valid:
@@ -192,7 +194,6 @@ def stage2(s1: dict, inputs: StarInputs, models: Models, cfg: Config, torch_seed
         mag_fields=list(cfg.bands),
         return_diagnostics=True,
         extinction_law=cfg.law(),
-        npe_ratio_ceiling=cfg.npe_ratio_ceiling,
         imf_prior=cfg.imf_prior,
         parallax_snr_min=cfg.parallax_snr_min,
     )

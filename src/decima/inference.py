@@ -473,7 +473,6 @@ def inference_stage2(
     extinction_law: ExtinctionLaw,
     log_g: Optional[torch.Tensor] = None,
     log_g_err: Optional[torch.Tensor] = None,
-    npe_ratio_ceiling: float = 1.0,
     imf_prior: bool = True,
     parallax_snr_min: float = 3.0,
     return_diagnostics: bool = False,
@@ -503,8 +502,6 @@ def inference_stage2(
         Supplies R_b (`decima.extinction`).
     log_g, log_g_err : torch.Tensor, (n_stars,), optional
         Spectroscopic log g and error. None skips the term; a star with NaN gets no term.
-    npe_ratio_ceiling : float
-        Per-star quantile at which q(theta | s_i) / q(theta | x_i) is clipped (1.0 = no clip).
     imf_prior : bool
         Include the IMF prior on theta (the grid's ln_dm_dEEP_prior column).
     parallax_snr_min : float
@@ -605,11 +602,10 @@ def inference_stage2(
     # NaN off the grid -> -inf weight below
     log_imf = iso["ln_dm_dEEP_prior"].view(shape).to(fit_dtype) if imf_prior else 0.0
 
-    npe_ratio = log_q_theta_s - log_q_theta_x
-    npe_ratio_clipped = torch.minimum(npe_ratio, torch.quantile(npe_ratio, npe_ratio_ceiling, dim=1, keepdim=True))
+    npe_ratio = log_q_theta_s - log_q_theta_x # a NaN ratio invalidates only its own draw (is_valid below)
 
     log_w = (log_L_par + log_prior_d + log_jacobian - 0.5 * chi2 + log_Z + 0.5 * log_det_cov + log_L_logg
-             + npe_ratio_clipped + log_imf)
+             + npe_ratio + log_imf)
     if log_q_s is not None: # stage-1 weights q(s_i) of the draws' latent observables
         log_w = log_w + log_q_s
     is_valid = (n_valid_bands >= min_bands) & (e_i >= 0) & torch.isfinite(log_w)

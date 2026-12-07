@@ -39,7 +39,6 @@ Defaults are shown as they appear in the settings file (JSON: `true`, not `True`
 | Setting | Default | What it does |
 |---|---|---|
 | `mixture_alpha` | `0.1` | Defensive mixture: fraction of each latent observable's theta draws from q(theta \| x_i), the rest from q(theta \| s_i); mixture_alpha * n_theta must be a whole number |
-| `npe_ratio_ceiling` | `1.0` | Clip the NPE ratio q(theta \| s) / q(theta \| x) at this per-star quantile (1.0 = no clip) |
 | `imf_prior` | `true` | Apply the IMF prior (Kroupa 2001) |
 | `use_logg` | `false` | Add the spectroscopic log g likelihood in stage 2 |
 
