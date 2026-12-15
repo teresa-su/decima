@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>DECIMA explorer</title>
+<link rel="icon" href="logo.png">
+<style>
+/* D1 "tonal": light grey page, white cards without outlines, quiet controls. Dark ink only for the main numbers. */
+:root {
+  --bg: #f2f2f2; --panel: #ffffff; --ink: #1d1d1f; --muted: #6e6e73; --faint: #8e8e93; --rule: #e5e5ea; --soft: #e6e6e8;
+  --ring: #e0e0e3; --accent: #636366; --thread: #3a3a3c; --hl: #b3261e; --star: #ffd23f; --plotbg: #ffffff;
+  --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  color-scheme: light;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.5 var(--font-sans); }
+a { color: inherit; }
+input, select, button, summary { font: inherit; color: var(--ink); background: transparent; border: 0; border-radius: 8px; min-height: 36px; padding: 0 12px; }
+input, select { background: var(--panel); box-shadow: inset 0 0 0 1px var(--ring); }
+button, summary, select { cursor: pointer; }
+button:hover, summary:hover { background: var(--soft); }
+select:hover, input:hover { box-shadow: inset 0 0 0 1px var(--faint); }
+button:disabled { opacity: 0.5; cursor: default; }
+:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+button.on, button.on:hover { background: var(--ink); color: #fff; }
+.muted { color: var(--muted); }
+.small { font-size: 13px; }
+
+header { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; padding: 12px 24px; background: var(--panel); }
+.brand { display: flex; align-items: center; gap: 10px; text-decoration: none; }
+.brand img { width: 34px; height: 34px; }
+.brand span { font-size: 18px; font-weight: 700; }
+header label { display: flex; align-items: center; gap: 8px; color: var(--muted); }
+select#dataset { max-width: 340px; }
+#search { display: flex; gap: 6px; flex: 1 1 280px; max-width: 480px; }
+#sid { flex: 1; min-width: 0; font-variant-numeric: tabular-nums; }
+.hmenu { margin-left: auto; display: flex; gap: 4px; align-items: center; }
+.hmenu > a { font-size: 13px; color: var(--faint); padding: 0 8px; }
+details { position: relative; }
+summary { list-style: none; display: inline-flex; align-items: center; }
+summary::-webkit-details-marker { display: none; }
+.menu { position: absolute; right: 0; z-index: 10; margin-top: 6px; background: var(--panel); box-shadow: 0 0 0 1px var(--ring), 0 6px 20px rgba(0, 0, 0, 0.06); border-radius: 10px; padding: 6px; display: flex; flex-direction: column; gap: 2px; min-width: 260px; }
+.menu label { display: flex; gap: 10px; align-items: center; min-height: 36px; padding: 0 8px; color: var(--ink); }
+.menu button { text-align: left; }
+.banner { padding: 6px 24px; font-size: 13px; color: #6b5a00; background: #fff6d6; }
+
+.toolbar { padding: 18px 24px 12px; display: flex; flex-direction: column; gap: 10px; }
+.tb-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.tb-count { margin: 0; font-size: 15px; }
+#count { font-size: 26px; font-weight: 700; font-variant-numeric: tabular-nums; margin-right: 6px; }
+#countof { color: var(--muted); font-size: 14px; }
+#status { font-size: 13px; color: var(--muted); }
+.tb-actions { margin-left: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 2px; }
+.tb-label { font-size: 13px; color: var(--muted); margin-right: 2px; }
+#addfilter { color: var(--muted); font-size: 14px; }
+.filter { display: inline-flex; flex-wrap: nowrap; align-items: center; gap: 6px; padding: 3px 4px 3px 6px; background: var(--panel); border-radius: 999px; font-size: 14px; color: var(--muted); }
+.filter select, .filter input { min-height: 28px; box-shadow: none; background: #f5f5f7; border-radius: 999px; font-size: 14px; }
+.filter select { max-width: 190px; padding: 0 8px; color: var(--ink); }
+.filter input { width: 72px; padding: 0 10px; }
+.filter .hint { color: var(--faint); font-size: 12px; white-space: nowrap; }
+.filter button { color: var(--faint); padding: 0 8px; min-height: 28px; border-radius: 999px; }
+#selbar { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; }
+#selbar[hidden] { display: none; }
+#selbar label { display: inline-flex; gap: 6px; align-items: center; font-size: 14px; }
+
+.layout { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 16px; padding: 0 24px 24px; }
+#center { flex: 999 1 520px; min-width: 0; }
+.plotbar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px 16px; margin-bottom: 10px; font-size: 13px; color: var(--muted); }
+.plotbar label { color: var(--muted); display: inline-flex; gap: 8px; align-items: center; }
+#colorby { max-width: 220px; min-height: 30px; font-size: 13px; }
+.legend { display: flex; align-items: center; gap: 8px; font-size: 13px; font-variant-numeric: tabular-nums; }
+.legend canvas { width: 110px; height: 8px; border-radius: 4px; }
+.views { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.view { position: relative; background: var(--plotbg); border-radius: 12px; height: 300px; overflow: hidden; }
+.views.one { grid-template-columns: minmax(0, 1fr); }
+.views.one .view { display: none; }
+.views.one .view.big { display: block; height: min(760px, calc(100vh - 160px)); min-height: 420px; }
+.view .title { position: absolute; top: 4px; left: 12px; font-size: 13px; font-weight: 500; color: #3a3a3c; z-index: 2; pointer-events: none; }
+.view .deck { position: absolute; left: 44px; right: 8px; top: 24px; bottom: 32px; }
+.view.v3d .deck { left: 0; right: 0; top: 0; bottom: 0; }
+.view svg.axes { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 1; }
+.axes text { fill: var(--faint); font: 11px var(--font-sans); }
+.axes .lab { fill: var(--muted); font: 12px var(--font-sans); }
+.axes line { stroke: #c7c7cc; }
+.axes path.lasso { fill: none; stroke: var(--ink); stroke-width: 1.5; stroke-dasharray: 4 3; }
+.views.lassoing .view:not(.v3d) svg.axes { pointer-events: auto; cursor: crosshair; }
+.view .grow { position: absolute; top: 2px; right: 4px; z-index: 3; min-height: 26px; padding: 0 8px; font-size: 12px; color: #a1a1a6; }
+.view .grow:hover { color: var(--ink); }
+.vctl { position: absolute; top: 2px; left: 8px; right: 76px; z-index: 2; display: flex; gap: 4px; align-items: center; font-size: 12px; color: var(--muted); }
+.vctl select { font-size: 12px; min-height: 24px; padding: 0 6px; border-radius: 6px; max-width: 48%; min-width: 0; flex: 0 1 auto; box-shadow: none; background: #f5f5f7; }
+.vctl:has(select:nth-of-type(2):not([hidden])) select { max-width: 31%; }
+
+#star { flex: 0 1 460px; min-width: 0; padding: 20px 22px; background: var(--panel); border-radius: 12px; }
+.layout.wide #star { flex-basis: 100%; max-width: none; }
+.layout.wide #corner { max-width: 960px; }
+#star .idlabel { margin: 0; font-size: 12px; color: var(--faint); }
+#star h2 { margin: 0; font-size: 16px; font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+#star .links { font-size: 13px; color: var(--muted); margin: 2px 0 0; }
+#star .health { margin: 16px 0 0; font-size: 13px; color: var(--muted); }
+#star .health.bad { color: var(--hl); font-weight: 600; font-size: 14px; }
+.agebig { margin: 18px 0 0; font-size: 44px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
+.agebig .u { font-size: 17px; font-weight: 400; color: var(--ink); }
+.agebig .r { font-size: 13px; font-weight: 400; color: var(--faint); margin-left: 6px; }
+#thread { width: 100%; height: 56px; display: block; margin-top: 10px; }
+.nums { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 12px; }
+.nums p { margin: 0; }
+.nums .k { font-size: 12px; color: var(--faint); }
+.nums .v { font-size: 17px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.tabs { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 16px; border-bottom: 1px solid #ededf0; }
+.tabs button { font-size: 14px; border-bottom: 2px solid transparent; border-radius: 0; padding: 0 2px; color: var(--faint); }
+.tabs button:hover { background: none; color: var(--ink); }
+.tabs button[aria-selected="true"] { border-bottom-color: var(--ink); color: var(--ink); font-weight: 600; }
+#corner { width: 100%; display: block; margin: 10px 0; }
+table { border-collapse: collapse; width: 100%; font-size: 13px; margin: 10px 0; }
+th, td { padding: 6px 6px; text-align: right; border-bottom: 1px solid #f0f0f2; font-variant-numeric: tabular-nums; }
+th:first-child, td:first-child { text-align: left; }
+th { color: var(--faint); font-weight: 400; }
+.empty { color: var(--muted); padding: 40px 0; }
+#orbit { margin-top: 10px; }
+.orbit-head { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; font-size: 13px; padding: 4px 0; }
+.orbit-head label { color: var(--muted); display: inline-flex; gap: 4px; align-items: center; }
+.orbit-plots { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 8px 0 4px; }
+.orbit-plots canvas { width: 100%; aspect-ratio: 1; background: #fafafa; border-radius: 8px; }
+.orbit-stats { font-size: 13px; line-height: 1.6; font-variant-numeric: tabular-nums; }
+
+#popage { margin: 0 24px 16px; background: var(--panel); border-radius: 12px; padding: 14px 18px; }
+.pophead { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; font-size: 14px; }
+.pophead label { color: var(--muted); display: inline-flex; gap: 6px; align-items: center; }
+.pophead h2 { margin: 0; font-size: 15px; font-weight: 600; }
+#popcv { width: 100%; height: 300px; display: block; margin: 6px 0; }
+#popsum { font-size: 13px; line-height: 1.6; font-variant-numeric: tabular-nums; }
+.popnote { font-size: 13px; margin-top: 6px; max-width: 980px; }
+footer { color: var(--faint); font-size: 12px; padding: 4px 24px 24px; }
+@media (max-width: 1100px) { #star { flex-basis: 100%; } }
+@media (max-width: 700px) { .views { grid-template-columns: minmax(0, 1fr); } header, .toolbar, .layout { padding-left: 16px; padding-right: 16px; } .hmenu, .tb-actions { margin-left: 0; } }
+</style>
+</head>
+<body>
+<header>
+  <a class="brand" href="./"><img src="logo.png" alt=""><span>DECIMA explorer</span></a>
+  <label>Catalogue <select id="dataset"></select></label>
+  <form id="search"><input type="search" id="sid" aria-label="Gaia source_id" placeholder="Gaia source_id" inputmode="numeric" autocomplete="off"><button>Find</button></form>
+  <div class="hmenu">
+    <details>
+      <summary>View</summary>
+      <div class="menu">
+        <label><input type="checkbox" id="hidefail" checked> Hide failed fits</label>
+        <label><input type="checkbox" id="smooth" checked> Smooth posteriors</label>
+        <label>Age axis <select id="ageaxis"><option value="lin">Gyr</option><option value="log">log</option></select></label>
+      </div>
+    </details>
+    <a href="https://github.com/teresa-su/decima/issues" class="small">Report a problem</a>
+  </div>
+</header>
+<div class="banner">Preliminary results. Not for citation or redistribution. Questions: <a href="https://github.com/teresa-su/decima/issues">GitHub issues</a>.</div>
+<section class="toolbar" aria-label="Sample">
+  <div class="tb-row">
+    <p class="tb-count"><span id="count">–</span> <span id="countof"></span></p>
+    <span id="status">loading…</span>
+    <div class="tb-actions">
+      <button id="more" hidden></button>
+      <button id="lasso" title="Draw a loop in the Kiel, colour–magnitude, sky or custom plots. Loops in several plots combine (AND).">Lasso</button>
+      <span id="selbar" hidden><button id="clearsel">Clear selection</button>
+        <label><input type="checkbox" id="hideunsel"> Hide unselected stars</label></span>
+      <button id="popbtn" title="Stacked posteriors and the deconvolved age distribution of the stars passing the filters and selection">Population age</button>
+      <details>
+        <summary>Download</summary>
+        <div class="menu">
+          <button id="dlsel" title="Plotted columns (medians, errors, inputs, kinematics) of all stars that pass">Table of plotted columns (CSV)</button>
+          <button id="dlsum" title="DECIMA percentiles, diagnostics and inputs. 1 request per star">DECIMA summaries (CSV, up to 5,000 stars)</button>
+          <button id="dlsamp" title="DECIMA posterior samples. 1 request per star">Posterior samples (CSV.gz, up to 5,000 stars)</button>
+        </div>
+      </details>
+      <button id="copylink" title="Copy a link that reproduces the catalogue, filters, plots, lassos and selected star">Copy link</button>
+    </div>
+  </div>
+  <div class="tb-row" id="filters"><span class="tb-label">Filters</span><button id="addfilter">Add filter</button>
+  </div>
+</section>
+<div class="layout" id="layout">
+  <main id="center">
+    <div class="plotbar">
+      <span class="muted">Click a star in any plot to open it. Drag to pan, scroll to zoom.</span>
+      <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px">
+        <label>Colour by <select id="colorby"></select></label>
+        <span class="legend"><span id="lmin"></span><canvas id="lbar" width="140" height="10"></canvas><span id="lmax"></span></span>
+      </div>
+    </div>
+    <section class="views">
+      <div class="view" id="v-kiel"><span class="title">Kiel</span></div>
+      <div class="view" id="v-cmd"><span class="title">Colour–magnitude</span></div>
+      <div class="view" id="v-sky"><span class="title">Sky, Galactic</span></div>
+      <div class="view v3d" id="v-3d"><span class="title">Galactocentric 3-D (kpc, drag to rotate)</span></div>
+      <div class="view" id="v-c1"></div>
+      <div class="view" id="v-c2"></div>
+    </section>
+  </main>
+  <section id="star" aria-label="Selected star"><p class="empty">Click a star in any plot, or find one by its Gaia source_id.</p></section>
+</div>
+<section id="popage" hidden>
+  <div class="pophead"><h2>Population age of the stars passing the filters and selection</h2>
+    <label><input type="checkbox" id="pop_dec" checked> Deconvolved</label>
+    <label><input type="checkbox" id="pop_stack" checked> Stacked posteriors</label>
+    <label><input type="checkbox" id="pop_prior" checked> DECIMA prior</label>
+    <span id="popstatus" class="muted"></span></div>
+  <canvas id="popcv"></canvas>
+  <div id="popsum"></div>
+  <div class="muted popnote">Deconvolved: maximum-likelihood population age distribution. Each star's posterior is divided by DECIMA's
+  marginal age prior (flat in log age with a Kroupa IMF over the MIST grid, 0–20 Gyr). The population histogram (0.25 Gyr bins) is fitted
+  by EM with light smoothing. The band is 16–84 % of 20 bootstrap resamples (statistical only). Stacked: the mean of the posteriors, which still
+  contains the prior and every star's uncertainty. Giant ages can pile up at the 20 Gyr grid edge. Turn-off stars and subgiants have
+  the most reliable ages.</div>
+</section>
+<footer><p id="subtitle" style="margin: 0 0 4px"></p><p id="foot" style="margin: 0"></p></footer>
+<script src="https://cdn.jsdelivr.net/npm/deck.gl@8.9.36/dist.min.js"></script>
+<script type="module" src="app.js"></script>
+</body>
+</html>
