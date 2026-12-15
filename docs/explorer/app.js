@@ -11,7 +11,7 @@ const PARAMS = new URLSearchParams(location.search);
 let BASE = ROOT;
 // Rows are stored in random order (shuffle.py), so the first S.N rows of each column are a random subsample.
 const LOAD_STEPS = [500000, 1000000, 2000000];
-const { Deck, OrthographicView, OrbitView, ScatterplotLayer, PointCloudLayer } = deck;
+const { Deck, OrthographicView, OrbitView, ScatterplotLayer, PointCloudLayer, IconLayer } = deck;
 const $ = (id) => document.getElementById(id);
 const css = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 const setStatus = (s) => { $('status').textContent = s; };
@@ -78,7 +78,7 @@ async function loadMore() {  // extend every loaded column to the next step
 }
 function moreButton() {
   const b = $('more'), n1 = Math.min(S.Ntot, LOAD_STEPS.find(n => n > S.N) || S.Ntot);
-  b.hidden = S.N >= S.Ntot; b.disabled = false; b.textContent = `load more (${n1.toLocaleString()} stars)`;
+  b.hidden = S.N >= S.Ntot; b.disabled = false; b.textContent = `Load ${n1.toLocaleString()} stars`;
 }
 
 function pctRange(a, lo = 0.02, hi = 0.98, idx = null) {
@@ -132,9 +132,17 @@ function customControls(v) {
 }
 
 // ---------- views ----------
+// Marker of the selected star: the four-point star of the DECIMA logo (yellow, outlined in black for light backgrounds).
+const STAR_SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64"><path d="M32 3 L39.5 24.5 L61 32 L39.5 39.5 L32 61 L24.5 39.5 L3 32 L24.5 24.5 Z" fill="#ffd23f" stroke="#1d1d1f" stroke-width="3" stroke-linejoin="round"/></svg>';
+const STAR_ICON = { url: 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(STAR_SVG), width: 64, height: 64, anchorY: 32 };
+function starPath(g, x, y, R) {  // the same star on a 2-D canvas
+  const r = R * 0.33; g.beginPath();
+  for (let k = 0; k < 8; k++) { const a = k * Math.PI / 4 - Math.PI / 2, q = k % 2 ? r : R; g.lineTo(x + q * Math.cos(a), y + q * Math.sin(a)); }
+  g.closePath(); g.fillStyle = '#ffd23f'; g.fill(); g.lineWidth = 1.4; g.lineJoin = 'round'; g.strokeStyle = '#1d1d1f'; g.stroke();
+}
 const VIEW_DEFS = [
   { id: 'v-kiel', x: 'teff', y: 'logg', xr: [7200, 3200], yr: [5.2, -0.3], xl: 'Teff (K)', yl: 'log g' },
-  { id: 'v-cmd', x: 'bp_rp', y: 'M_G', xr: null, yr: null, xl: 'BP − RP', yl: 'M_G', flipY: true },
+  { id: 'v-cmd', x: 'bp_rp', y: 'M_G', xr: null, yr: null, xl: 'BP − RP (not dereddened)', yl: 'M_G (DECIMA distance)', flipY: true },
   { id: 'v-sky', x: 'l', y: 'b', xr: [180, -180], yr: [-90, 90], xl: 'l (deg)', yl: 'b (deg)' },
   { id: 'v-3d', three: true },
   { id: 'v-c1', custom: true, preset: 'vphi_feh', fallback: 'alpha_feh' },  // fallback: datasets without kinematics
@@ -185,10 +193,7 @@ function buildView(def) {
     if (!v.xr) v.xr = pctRange(S.col[def.x], 0.002, 0.998);
     if (!v.yr) { const r = pctRange(S.col[def.y], 0.002, 0.998); v.yr = def.flipY ? [r[1], r[0]] : r; }
   }
-  const W = div.clientWidth, H = div.clientHeight;
-  v.initial = def.three
-    ? { target: [-4, 0, 0], zoom: Math.log2(Math.min(W, H) / 30), rotationOrbit: -30, rotationX: 25, minZoom: 0, maxZoom: 12 }
-    : { target: [0.5, 0.5, 0], zoom: [Math.log2(W), Math.log2(H)] };
+  v.initial = initialView(v);
   v.deck = new Deck({
     parent: div,
     views: def.three ? new OrbitView({ orbitAxis: 'Z', fovy: 30 }) : new OrthographicView({ flipY: false }),
@@ -211,9 +216,28 @@ function buildView(def) {
     if (info && info.index >= 0) selectRow(v.rows[info.index]);
   });
   v.vs = v.initial;
+  v.grow = document.createElement('button'); v.grow.className = 'grow'; v.grow.textContent = 'Enlarge';
+  v.grow.onclick = () => enlarge(v); el.appendChild(v.grow);
   if (!def.three) { drawAxes(v, v.initial); setupLasso(v); }
   if (def.custom) customControls(v);
   return v;
+}
+
+function initialView(v) {
+  const W = v.div.clientWidth, H = v.div.clientHeight;
+  return v.three
+    ? { target: [-4, 0, 0], zoom: Math.log2(Math.min(W, H) / 30), rotationOrbit: -30, rotationX: 25, minZoom: 0, maxZoom: 12 }
+    : { target: [0.5, 0.5, 0], zoom: [Math.log2(W), Math.log2(H)] };
+}
+function fitView(v) {  // after a size change: show the whole plot again (lassos are stored in plot units, so they stay)
+  v.initial = initialView(v); v.vs = { ...v.initial }; v.deck.setProps({ initialViewState: { ...v.initial } });
+  if (!v.three) drawAxes(v, v.vs);
+}
+function enlarge(v) {  // one plot at full size, or back to all six
+  const on = S.big !== v.id; S.big = on ? v.id : null;
+  document.querySelector('.views').classList.toggle('one', on);
+  for (const w of S.views) { w.el.classList.toggle('big', on && w === v); w.grow.textContent = on && w === v ? 'Show all plots' : 'Enlarge'; }
+  requestAnimationFrame(() => { for (const w of S.views) if (!on || w === v) fitView(w); });
 }
 
 function viewPositions(v) {
@@ -258,7 +282,7 @@ function render() {
       const r = S.sel; let p = null;
       if (v.three) { if (Number.isFinite(S.col.x[r])) p = [S.col.x[r], S.col.y[r], S.col.z[r]]; }
       else { const a = S.col[v.x][r], b = S.col[v.y][r]; if (Number.isFinite(a) && Number.isFinite(b)) p = [(a - v.xr[0]) / (v.xr[1] - v.xr[0]), (b - v.yr[0]) / (v.yr[1] - v.yr[0]), 0]; }
-      if (p) layers.push(new ScatterplotLayer({ id: 'sel', data: [p], getPosition: d => d, radiusUnits: 'pixels', getRadius: 7, stroked: true, filled: false, lineWidthUnits: 'pixels', getLineWidth: 2.5, getLineColor: hex(css('--hl')), updateTriggers: { getPosition: r } }));
+      if (p) layers.push(new IconLayer({ id: 'sel', data: [p], getPosition: d => d, getIcon: () => STAR_ICON, sizeUnits: 'pixels', getSize: 26, updateTriggers: { getPosition: r } }));
     }
     v.deck.setProps({ layers });
   }
@@ -275,8 +299,11 @@ async function recolour() {
 
 function showCounts() {
   const nsel = S.selMask ? S.keep.reduce((n, r) => n + S.selMask[r], 0) : null;
-  const of = S.N < S.Ntot ? `${S.N.toLocaleString()} loaded (random subsample of ${S.Ntot.toLocaleString()})` : S.N.toLocaleString();
-  setStatus(`${S.keep.length.toLocaleString()} of ${of} stars pass filters` + (nsel != null ? ` · ${nsel.toLocaleString()} selected` : ''));
+  const of = S.N < S.Ntot ? `${S.N.toLocaleString()} loaded (a random subsample of ${S.Ntot.toLocaleString()})` : `${S.N.toLocaleString()} loaded`;
+  $('count').textContent = (nsel != null ? nsel : S.keep.length).toLocaleString();
+  $('countof').textContent = nsel != null ? `stars in the lasso selection, of ${S.keep.length.toLocaleString()} that pass the filters, of ${of}`
+    : `stars pass the filters, of ${of}`;
+  setStatus('');
   $('selbar').hidden = nsel == null;
 }
 
@@ -307,7 +334,7 @@ async function popRefresh() {
 }
 async function togglePop(on) {
   S.popOn = on; $('popage').hidden = !on; $('popbtn').classList.toggle('on', on); writeURL();
-  if (on) { $('popstatus').textContent = 'loading per-star age histograms…'; await popRefresh(); }
+  if (on) { $('popage').scrollIntoView({ behavior: 'smooth', block: 'start' }); $('popstatus').textContent = 'loading per-star age histograms…'; await popRefresh(); }
 }
 
 // ---------- filters ----------
@@ -324,7 +351,7 @@ function filterRow(f) {
   const hint = document.createElement('span'); hint.className = 'hint';
   const showRange = async () => { await loadCol(f.col); const [a, b] = pctRange(S.col[f.col], 0.01, 0.99); hint.textContent = `1–99%: ${+a.toPrecision(3)} – ${+b.toPrecision(3)}`; };
   sel.onchange = () => { f.col = sel.value; showRange(); update(); };
-  const x = document.createElement('button'); x.textContent = '×'; x.title = 'remove filter';
+  const x = document.createElement('button'); x.textContent = '✕'; x.title = 'Remove filter'; x.setAttribute('aria-label', 'Remove filter');
   x.onclick = () => { S.filters = S.filters.filter(g => g !== f); row.remove(); update(); };
   row.append(sel, ' ≥ ', lo, ' ≤ ', hi, hint, x);
   showRange();
@@ -545,9 +572,31 @@ function cornerRamp() {
   return out;
 }
 
+function drawThread(cv, logAge, p50) {  // the age posterior along a line from 0 Gyr: the logo's needle and thread
+  const ages = Array.from(logAge, x => 10 ** (x - 9)).filter(Number.isFinite), n = ages.length; if (!n) return;
+  const dpr = window.devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight; if (!W || !H) return;
+  cv.width = W * dpr; cv.height = H * dpr; const g = cv.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const top = Math.max(14, 2 * Math.ceil(Math.max(...ages) / 2)), step = top > 14 ? 4 : 2;
+  const L = 8, R = 8, base = H * 0.38, half = H * 0.3, X = (a) => L + a / top * (W - L - R);
+  const mean = ages.reduce((a, b) => a + b, 0) / n, sd = Math.sqrt(ages.reduce((a, b) => a + (b - mean) ** 2, 0) / n);
+  const bw = Math.max(0.04, 0.9 * sd * n ** -0.2), G = 300, d = new Float64Array(G + 1);
+  for (let k = 0; k <= G; k++) { const t = k / G * top; let s = 0; for (const a of ages) s += Math.exp(-0.5 * ((t - a) / bw) ** 2); d[k] = s; }
+  let m = 0; for (const v of d) m = Math.max(m, v); m = m || 1;
+  g.strokeStyle = '#dcdce0'; g.lineWidth = 1.2; g.beginPath(); g.moveTo(X(0), base); g.lineTo(X(top), base); g.stroke();
+  g.fillStyle = css('--thread'); g.beginPath();
+  for (let k = 0; k <= G; k++) g.lineTo(X(k / G * top), base - Math.max(0.6, d[k] / m * half));
+  for (let k = G; k >= 0; k--) g.lineTo(X(k / G * top), base + Math.max(0.6, d[k] / m * half));
+  g.closePath(); g.fill();
+  g.fillStyle = css('--faint'); g.font = `11px ${css('--font-sans')}`; g.textAlign = 'center'; g.textBaseline = 'bottom';
+  for (let t = 0; t <= top; t += step) { g.fillRect(X(t) - 0.5, base + half + 2, 1, 4); g.fillText(t === top ? `${t} Gyr` : String(t), t === top ? X(t) - 14 : X(t), H); }
+  g.setLineDash([2, 3]); g.strokeStyle = css('--muted'); g.beginPath(); g.moveTo(X(13.8), base - half); g.lineTo(X(13.8), base + half); g.stroke(); g.setLineDash([]);
+  starPath(g, X(Number.isFinite(p50) ? p50 : mean), base, 9);
+}
+
+S.starTab = 'post';
 async function selectRow(row) {
   S.sel = row; render();
-  const t0 = performance.now(); setStatus('fetching posterior…');
+  const t0 = performance.now(); setStatus('Fetching the posterior…');
   let rec; try { rec = await fetchRecord(BASE, S.meta, row); } catch (e) { setStatus(String(e)); return; }
   const dt = performance.now() - t0;
   const I = rec.info, sid = rec.sid.toString();
@@ -555,54 +604,77 @@ async function selectRow(row) {
   const failed = I.failed > 0 || I.uniform_fallback > 0;
   const bands = ['G', 'BP', 'RP', 'J', 'H', 'Ks'].filter((b, i) => (I.bands_used_bits >> i) & 1).join(' ');
   const ess = I.ess_frac * S.meta.decima_config.n_latent_x * S.meta.decima_config.n_theta, hasS = S.meta.n_keep > 0;
+  const okS = hasS && rec.samples.log_age.every(Number.isFinite);
   const gdr = S.meta.gaia || 'DR3';   // SIMBAD knows DR3 ids; otherwise query by position
   const simbad = gdr === 'DR3' ? `https://simbad.cds.unistra.fr/simbad/sim-id?Ident=Gaia+DR3+${sid}`
     : `https://simbad.cds.unistra.fr/simbad/sim-coo?Coord=${I.in_ra}+${I.in_dec}&Radius=2&Radius.unit=arcsec`;
-  let h = `<h2>Gaia ${gdr} ${sid}</h2>
-  <div class="links">row ${row} · <a href="${simbad}" target="_blank" rel="noopener">SIMBAD</a>
-  · download <a href="#" id="dlsum1">summary</a>${hasS ? ' / <a href="#" id="dlsamp1">samples</a>' : ''} (CSV)
-  ${hasS ? `· <a href="#" id="wide">${document.querySelector('main').classList.contains('wide') ? 'smaller' : 'larger'} corner plot</a>` : ''} · fetched in ${dt.toFixed(0)} ms</div>
-  <div>${failed ? '<span class="flag bad">failed — do not use</span>' : ''}${I.ess_frac < 0.01 ? '<span class="flag bad">low ESS</span>' : ''}
-  <span class="flag">ESS ≈ ${ess.toFixed(0)} (${f(I.ess_frac, 3)})</span><span class="flag">bands ${bands}</span>${I.par_valid > 0 ? '<span class="flag">parallax used in stage 2</span>' : ''}</div>`;
-  if (!hasS) h += '<div class="empty">Summary only: this dataset has no posterior samples.</div>';
-  else if (!rec.samples.log_age.every(Number.isFinite)) h += '<div class="empty">No usable posterior samples for this star.</div>';
-  else h += '<canvas id="corner"></canvas>';
-  h += '<table><tr><th>quantity</th><th>p5</th><th>p16</th><th>p50</th><th>p84</th><th>p95</th></tr>' +
-    QROWS.map(([q, lab, d]) => `<tr><td>${lab}</td>${[5, 16, 50, 84, 95].map(p => `<td>${f(I[`${q}_p${p}`], d)}</td>`).join('')}</tr>`).join('') + '</table>';
+  const hasKin = S.meta.cat.includes('vphi'), hasOrb = !!(S.meta.kinematics && S.meta.kinematics.potential_grid && S.meta.cat.includes('pmra'));
+  const tabs = [['post', 'Posterior'], ['pct', 'Percentiles'], ['inp', 'Inputs']];
+  if (hasKin) tabs.push(['kin', 'Kinematics']); if (hasOrb) tabs.push(['orb', 'Orbit']);
+  if (!tabs.some(t => t[0] === S.starTab)) S.starTab = 'post';
+  const wide = $('layout').classList.contains('wide');
+  const links = `<p class="links"><a href="${simbad}" target="_blank" rel="noopener">SIMBAD</a>, download <a href="#" id="dlsum1">summary</a>${hasS ? ' or <a href="#" id="dlsamp1">samples</a>' : ''} (CSV)${okS ? `, <a href="#" id="wide">${wide ? 'smaller corner plot' : 'larger corner plot with [α/Fe] and EEP'}</a>` : ''}. Row ${row.toLocaleString()}, fetched in ${dt.toFixed(0)} ms.</p>`;
+  const health = failed ? '<p class="health bad">The fit failed. Do not use these values.</p>'
+    : `<p class="health${I.ess_frac < 0.01 ? ' bad' : ''}">${I.ess_frac < 0.01 ? 'Low effective sample size: use with care. ' : ''}About ${Math.round(ess).toLocaleString()} effective samples (ESS fraction ${f(I.ess_frac, 3)}). Bands ${bands}${I.par_valid > 0 ? ', parallax used in stage 2' : ''}.</p>`;
+  let h = `<p class="idlabel">Gaia ${gdr} source_id</p><h2>${sid}</h2>`;
+  h += `<p class="agebig">${f(I.age_p50, 1)} <span class="u">Gyr</span><span class="r">68 % from ${f(I.age_p16, 1)} to ${f(I.age_p84, 1)}</span></p>`;
+  if (okS) h += '<canvas id="thread" aria-label="Age posterior from 0 Gyr"></canvas>';
+  h += `<div class="nums"><div><p class="k">Distance</p><p class="v">${f(I.distance_p50 / 1000, 2)} kpc</p></div>
+    <div><p class="k">Extinction A0</p><p class="v">${f(I.A0_p50, 2)} mag</p></div>
+    <div><p class="k">[Fe/H] initial</p><p class="v">${f(I.feh_init_p50, 2)}</p></div></div>`;
+  h += health + links;
+  h += `<div class="tabs" role="tablist">${tabs.map(([id, name]) => `<button role="tab" data-tab="${id}" aria-selected="${id === S.starTab}">${name}</button>`).join('')}</div>`;
+  h += `<div data-panel="post">${!hasS ? '<p class="empty">Summary only: this catalogue has no posterior samples.</p>'
+    : !okS ? '<p class="empty">No usable posterior samples for this star.</p>' : '<canvas id="corner"></canvas>'}</div>`;
+  h += '<div data-panel="pct"><table><tr><th>Quantity</th><th>5 %</th><th>16 %</th><th>50 %</th><th>84 %</th><th>95 %</th></tr>' +
+    QROWS.map(([q, lab, d]) => `<tr><td>${lab}</td>${[5, 16, 50, 84, 95].map(p => `<td>${f(I[`${q}_p${p}`], d)}</td>`).join('')}</tr>`).join('') + '</table></div>';
   const inp = (k, d) => f(I['in_' + k], d);
   const extra = (S.meta.extra || []).map(c => `<tr><td>${c}</td><td>${f(I['x_' + c], Math.abs(I['x_' + c]) >= 100 ? 0 : 3)}</td></tr>`).join('');
-  h += `<div class="cols2"><table><tr><th colspan="2">spectroscopic input (as given to DECIMA)</th></tr>
-    <tr><td>Teff</td><td>${inp('teff', 0)} ± ${inp('teff_error', 0)}</td></tr><tr><td>log g</td><td>${inp('logg', 2)} ± ${inp('logg_error', 2)}</td></tr>
+  h += `<div data-panel="inp"><table><tr><th colspan="2">Spectroscopic input, as given to DECIMA</th></tr>
+    <tr><td>Teff (K)</td><td>${inp('teff', 0)} ± ${inp('teff_error', 0)}</td></tr><tr><td>log g</td><td>${inp('logg', 2)} ± ${inp('logg_error', 2)}</td></tr>
     <tr><td>[Fe/H]</td><td>${inp('feh', 3)} ± ${inp('feh_error', 3)}</td></tr><tr><td>[α/Fe]</td><td>${inp('alpha_fe', 3)} ± ${inp('alpha_fe_error', 3)}</td></tr></table>
-    <table><tr><th colspan="2">Gaia / 2MASS input</th></tr>
+    <table><tr><th colspan="2">Gaia and 2MASS input</th></tr>
     <tr><td>ϖ (mas)</td><td>${inp('parallax', 3)} ± ${inp('parallax_error', 3)}</td></tr>
-    <tr><td>G / BP / RP</td><td>${inp('G', 2)} / ${inp('BP', 2)} / ${inp('RP', 2)}</td></tr>
-    <tr><td>J / H / Ks</td><td>${inp('J', 2)} / ${inp('H', 2)} / ${inp('Ks', 2)}</td></tr>
-    <tr><td>RA / Dec</td><td>${inp('ra', 5)} / ${inp('dec', 5)}</td></tr></table></div>
-    ${extra ? `<table><tr><th colspan="2">other catalogue columns</th></tr>${extra}</table>` : ''}`;
-  if (S.meta.cat.includes('vphi')) h += '<div id="kin"></div>';
-  if (S.meta.kinematics && S.meta.kinematics.potential_grid && S.meta.cat.includes('pmra')) h += '<div id="orbit"></div>';
+    <tr><td>G, BP, RP</td><td>${inp('G', 2)}, ${inp('BP', 2)}, ${inp('RP', 2)}</td></tr>
+    <tr><td>J, H, Ks</td><td>${inp('J', 2)}, ${inp('H', 2)}, ${inp('Ks', 2)}</td></tr>
+    <tr><td>RA, Dec</td><td>${inp('ra', 5)}, ${inp('dec', 5)}</td></tr></table>
+    ${extra ? `<table><tr><th colspan="2">Other catalogue columns</th></tr>${extra}</table>` : ''}</div>`;
+  if (hasKin) h += '<div data-panel="kin"><div id="kin"></div></div>';
+  if (hasOrb) h += '<div data-panel="orb"><div id="orbit"></div></div>';
   $('star').innerHTML = h;
-  if (S.meta.cat.includes('vphi')) fillKinematics(row);
-  if (S.meta.kinematics && S.meta.kinematics.potential_grid && S.meta.cat.includes('pmra')) orbitPanel(row, rec);
+  if (okS) drawThread($('thread'), rec.samples.log_age, I.age_p50);
   const s = rec.samples;
-  if ($('corner')) {
+  const drawPost = () => {
+    const cv = $('corner'); if (!cv || cv.closest('[hidden]')) return;
     const dist = s.log_distance.map(x => 10 ** x);
     const P = (q) => [16, 50, 84].map(p => I[`${q}_p${p}`]);  // DECIMA's exact percentiles (full precision)
-    drawCorner($('corner'), [
-      { label: '[Fe/H] init', data: s.feh_init, pct: P('feh_init') }, { label: '[α/Fe] init', data: s.alpha_fe_init, pct: P('alpha_fe_init') },
-      $('ageaxis').value === 'log' ? { label: 'log age / yr', data: s.log_age, pct: P('log_age') }
-        : { label: 'age / Gyr', data: s.log_age.map(x => 10 ** (x - 9)), pct: P('age') },
-      { label: 'EEP', data: s.eep, pct: P('eep') },
-      { label: 'distance / pc', data: dist, pct: P('distance') }, { label: 'A0 / mag', data: s.A0, pct: P('A0') }],
-      { ramp: cornerRamp(), smooth: $('smooth').checked, neff: ess });
-  }
+    const age = $('ageaxis').value === 'log' ? { label: 'log age / yr', data: s.log_age, pct: P('log_age') }
+      : { label: 'age / Gyr', data: s.log_age.map(x => 10 ** (x - 9)), pct: P('age') };
+    const fe = { label: '[Fe/H] init', data: s.feh_init, pct: P('feh_init') }, d = { label: 'distance / pc', data: dist, pct: P('distance') };
+    const a0 = { label: 'A0 / mag', data: s.A0, pct: P('A0') };
+    // the side panel has room for 4 quantities; the larger corner plot adds [α/Fe] and EEP
+    const cols = $('layout').classList.contains('wide')
+      ? [fe, { label: '[α/Fe] init', data: s.alpha_fe_init, pct: P('alpha_fe_init') }, age, { label: 'EEP', data: s.eep, pct: P('eep') }, d, a0]
+      : [age, d, a0, fe];
+    drawCorner(cv, cols, { ramp: cornerRamp(), smooth: $('smooth').checked, neff: ess });
+  };
+  S.orbitRow = null;
+  const show = (id) => {  // one tab at a time; the corner plot and the orbit are drawn when their tab is shown
+    S.starTab = id;
+    for (const b of $('star').querySelectorAll('[data-tab]')) b.setAttribute('aria-selected', String(b.dataset.tab === id));
+    for (const p of $('star').querySelectorAll('[data-panel]')) p.hidden = p.dataset.panel !== id;
+    if (id === 'post') drawPost();
+    if (id === 'orb' && S.orbitRow !== row) { S.orbitRow = row; orbitPanel(row, rec); }
+  };
+  for (const b of $('star').querySelectorAll('[data-tab]')) b.onclick = () => show(b.dataset.tab);
+  if (hasKin) fillKinematics(row);
+  show(S.starTab);
   S.redraw = () => selectRow(row);
-  if (hasS) $('wide').onclick = (e) => { e.preventDefault(); document.querySelector('main').classList.toggle('wide'); S.redraw(); };
+  if (okS) $('wide').onclick = (e) => { e.preventDefault(); $('layout').classList.toggle('wide'); S.redraw(); };
   for (const kind of hasS ? ['summary', 'samples'] : ['summary']) {
     $(kind === 'summary' ? 'dlsum1' : 'dlsamp1').onclick = (e) => {
       e.preventDefault();
-      downloadRecords([row], kind, `decima_${sid}_${kind}.csv`, `Gaia ${gdr} ${sid}`).catch(err => setStatus(`download failed: ${err.message}`));
+      downloadRecords([row], kind, `decima_${sid}_${kind}.csv`, `Gaia ${gdr} ${sid}`).catch(err => setStatus(`Download failed: ${err.message}`));
     };
   }
   showCounts();
@@ -667,8 +739,8 @@ async function orbitPanel(row, rec) {
   const all = ds.length ? [st, ...ds] : [st];
   const q = (name, p) => { const v = all.map(x => x[name]).sort((a, b) => a - b); return v[Math.min(v.length - 1, Math.max(0, Math.round(p * (v.length - 1))))]; };
   const fmt = (name, d, unit = '') => ds.length ? `${q(name, 0.5).toFixed(d)}<span class="muted"> (${q(name, 0.16).toFixed(d)}–${q(name, 0.84).toFixed(d)})</span>${unit}` : `${st[name].toFixed(d)}${unit}`;
-  $('orbStats').innerHTML = `r<sub>peri</sub> ${fmt('peri', 2, ' kpc')} · r<sub>apo</sub> ${fmt('apo', 2, ' kpc')} · z<sub>max</sub> ${fmt('zmax', 2, ' kpc')} · e ${fmt('ecc', 2)}
-    <span class="muted">· ${ds.length ? 'median (16–84 %) over 21 orbits; thick line = orbit at the median observables · ' : ''}|ΔE/E| ${Math.abs(main.dE).toExponential(0)} · ${ms.toFixed(0)} ms</span>`;
+  $('orbStats').innerHTML = `r<sub>peri</sub> ${fmt('peri', 2, ' kpc')}, r<sub>apo</sub> ${fmt('apo', 2, ' kpc')}, z<sub>max</sub> ${fmt('zmax', 2, ' kpc')}, e ${fmt('ecc', 2)}
+    <br><span class="muted">${ds.length ? 'Median (16–84 %) over 21 orbits. Thick line: orbit at the median observables. ' : ''}|ΔE/E| ${Math.abs(main.dE).toExponential(0)}, ${ms.toFixed(0)} ms.</span>`;
   drawOrbits(main, draws, st);
 }
 
@@ -729,7 +801,7 @@ function drawOrbits(main, draws, st) {
     last = now;
     for (const v of views) {
       v.g.setTransform(1, 0, 0, 1, 0, 0); v.g.putImageData(v.bg, 0, 0); v.g.setTransform(dpr, 0, 0, dpr, 0, 0);
-      v.g.fillStyle = hl; v.g.beginPath(); v.g.arc(v.X(v.x(main.xyz, 3 * i)), v.Y(v.y(main.xyz, 3 * i)), 3.5, 0, 2 * Math.PI); v.g.fill();
+      starPath(v.g, v.X(v.x(main.xyz, 3 * i)), v.Y(v.y(main.xyz, 3 * i)), 7);
     }
     requestAnimationFrame(frame);
   };
@@ -753,8 +825,8 @@ async function main() {
   };
   S.meta = await loadMeta(BASE); S.Ntot = S.meta.N;
   S.N = Math.min(S.Ntot, Math.max(1, parseInt(PARAMS.get('n')) || LOAD_STEPS[0]));
-  $('subtitle').textContent = `${S.meta.description} · ${S.Ntot.toLocaleString()} stars · ` +
-    (S.meta.n_keep ? `${S.meta.n_keep} posterior samples each` : 'summary only (no posterior samples)');
+  $('subtitle').textContent = `${S.meta.description}. ${S.Ntot.toLocaleString()} stars, ` +
+    (S.meta.n_keep ? `${S.meta.n_keep} posterior samples each.` : 'summary only (no posterior samples).');
   $('foot').textContent = `DECIMA (Su et al.), config: ${S.meta.decima_config.bands.join(' ')} bands, extinction ${S.meta.decima_config.extinction}.` +
     (S.meta.n_keep ? ` Samples stored at ${S.meta.bits} bits per value with a per-star range.` : '') +
     ` Galactocentric frame R0 = ${S.meta.galcen.R0_kpc} kpc. Explorer (with its population-age panel, kinematics and orbits) adapted from code by Jason L. Sanders.`;
@@ -779,7 +851,7 @@ async function main() {
   $('copylink').onclick = copyLink;
   $('hidefail').onchange = $('hideunsel').onchange = update;
   $('addfilter').onclick = () => { addFilter('age_relerr'); };
-  $('lasso').onclick = () => { S.lassoMode = !S.lassoMode; $('lasso').classList.toggle('on', S.lassoMode); document.querySelector('.views').classList.toggle('lassoing', S.lassoMode); };
+  $('lasso').onclick = () => { S.lassoMode = !S.lassoMode; $('lasso').classList.toggle('on', S.lassoMode); $('lasso').setAttribute('aria-pressed', String(S.lassoMode)); document.querySelector('.views').classList.toggle('lassoing', S.lassoMode); };
   $('clearsel').onclick = clearSelection;
   $('popbtn').onclick = () => togglePop(!S.popOn);
   for (const id of ['pop_dec', 'pop_stack', 'pop_prior']) $(id).onchange = popDraw;

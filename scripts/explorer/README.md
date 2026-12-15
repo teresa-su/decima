@@ -45,6 +45,10 @@ S=scripts/explorer; DATA=../explorer_data          # DATA: local copy of the buc
 python $S/pack.py RAW INPUT.fits $DATA/_work/<id> --cols cols.json --name "..." --description "..." [--extra ruwe] [--no-samples]
 # 2. optional: Galactocentric kinematics and actions (--central: median distance only, no _err columns)
 python $S/fetch_kin.py kin.fits; python $S/add_kinematics.py $DATA/_work/<id> kin.fits [--central]
+#    Gaia DR4 runs: kin_dr4.py (Jason Sanders) instead of fetch_kin.py. IDS.fits has one column `id` (sorted source_ids).
+#    It reads his local Gaia DR4 parquet and calibrated inputs and the survey RVs (survey_rv_dr4.py output) on linnunrata.
+#    A shuffled pack needs no re-shuffle: add_kinematics.py works row by row, so run it on a copy of the version folder.
+python $S/kin_dr4.py IDS.fits SURVEY_RV.fits kin.fits    # decima venv (pyarrow); add_kinematics.py needs agama
 # 2b. optional: per-star age histograms for the population-age panel (reads RAW/samples.h5, row order = pack order).
 #     nalive.txt is the DECIMA age prior from grid_prior.py on the model grid.npz (same for the DR3 and DR4 runs).
 python $S/popage/pack_agehist.py RAW $S/popage/nalive.txt $DATA/_work/<id>
@@ -55,11 +59,18 @@ python $S/make_index.py $DATA <id>/v1 [<id2>/v1 ...]
 python $S/make_index.py $DATA <public id>/v1 [...] --out $DATA/datasets.public.json
 ```
 
-Current public datasets (2026-12-03):
+Public datasets (2026-12-04; the bucket's datasets.json is the full list):
 - `full_nologg/v4`: DECIMA DR3 (no log g). `records.bin` and `cat/` are the same as v3 (server-side copy);
   v4 adds `agehist.*` (from `dr3_run/out/samples.h5`, reordered with the seed-0 shuffle). No kinematics yet.
 - `dr4/v1`: Jason Sanders' pack of `dr4_run/outputs` (pack.py --gaia DR4, add_kinematics.py --central with Gaia DR4 /
-  APOGEE / GALAH / LAMOST RVs, pack_agehist.py), shuffled with `shuffle.py`. The RV fetch scripts for DR4 are not in this repo.
+  APOGEE / GALAH / LAMOST RVs, pack_agehist.py), shuffled with `shuffle.py`. Not in the public list since 2026-12-04.
+- `dr4_nologg/v4`, `dr4_apogee/v2`, `dr4_galah/v2`, `dr4_lamost/v2` (2026-12-04): the DR4 v2 runs. Same `records.bin` and
+  `cat/` as the previous version (server-side copy). The new version adds kinematics and actions (`kin_dr4.py`, then
+  `add_kinematics.py --central`) and `meta.gaia = DR4`.
+- `dr4_nologg/v5`, `dr4_apogee/v3`, `dr4_galah/v3`, `dr4_lamost/v3` (2026-12-04, live): the versions above + `agehist.*`
+  from `pack_agehist.py <dataset folder>` (8-bit draws in records.bin; no samples.h5 needed).
+  `dr4_nologg/v3` is not used: `add_kinematics.py` swapped `cat/pmdec.f32` and `cat/pmra_error.f32` (fixed 2026-12-04;
+  velocities and actions were correct). `dr4/v1` and `apogee_dr19/v1` on R2 have the same swap.
 
 ## Never overwrite a published file
 
