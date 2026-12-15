@@ -43,7 +43,7 @@ with sync_playwright() as p:
     t0 = time.time()
     pg.goto(f"{url}?ds={meta['id']}&stride=40")
     pg.wait_for_function('window.__ready === true', timeout=120000)
-    print(f'ready in {time.time() - t0:.1f} s; status:', pg.inner_text('#status'))
+    print(f'ready in {time.time() - t0:.1f} s:', pg.inner_text('#count'), pg.inner_text('#countof'))
     pg.screenshot(path=os.path.join(out, 'load.png'))
 
     # click near the red-clump in the Kiel view
@@ -161,6 +161,7 @@ with sync_playwright() as p:
         print(f'one star {kind}: {len(body)} rows, max rel diff {w:.1e}')
     pg.on('dialog', lambda dl: dl.accept())  # selection > MAX_RECORDS: accept the random subsample
     npass = pg.evaluate('window.__S.keep.length')
+    pg.click('.toolbar summary')  # the download menu
     for sel, kind in [('#dlsum', 'summary')] + ([('#dlsamp', 'samples')] if K else []):
         t1 = time.time(); hdr, body = grab(sel, gz=kind == 'samples'); n, w = check(hdr, body, kind)
         assert n == min(npass, 5000), (kind, n, npass)
@@ -178,6 +179,7 @@ if K:
         pg = b.new_page(viewport={'width': 1500, 'height': 980}, device_scale_factor=1)
         route_site(pg)
         pg.goto(f"{url}?ds={meta['id']}&stride=200"); pg.wait_for_function('window.__ready === true', timeout=120000)
+        pg.click('header summary')  # the View menu
         for sid in [str(py_decode(r)[0]) for r in (0, 1)]:
             for sm in (True, False):
                 pg.set_checked('#smooth', sm)
