@@ -121,9 +121,11 @@ with sync_playwright() as p:
     if meta.get('kinematics', {}).get('potential_grid'):
         vphi = np.fromfile(os.path.join(data, 'cat', 'vphi.f32'), '<f4'); row = int(np.flatnonzero(np.isfinite(vphi[:1000]))[0])
         t1 = time.time(); pg.evaluate(f'window.__selectRow({row})')
+        pg.click('[data-tab="orb"]')  # the orbit is integrated when its tab is opened
         pg.wait_for_function('document.querySelector("#orbStats") && !document.querySelector("#orbStats").textContent.startsWith("integrating")', timeout=300000)
         print(f'orbit row {row}: {time.time() - t1:.0f} s;', pg.inner_text('#orbStats')[:160])
         pg.screenshot(path=os.path.join(out, 'orbit.png'), full_page=True)
+        pg.click('[data-tab="post"]')
     else:
         pg.evaluate('window.__selectRow(0)'); pg.wait_for_selector('#star h2'); time.sleep(0.5)
         assert pg.locator('#orbit').count() == 0; print('no kinematics: orbit panel absent')
