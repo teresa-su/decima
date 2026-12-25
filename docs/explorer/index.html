@@ -7,142 +7,206 @@
 <title>DECIMA explorer</title>
 <link rel="icon" href="logo.png">
 <style>
-/* D1 "tonal": light grey page, white cards without outlines, quiet controls. Dark ink only for the main numbers. */
+/* Light grey page, white cards, ink only for what matters. Every size is a multiple of 4; three text roles; yellow is kept
+   for the selected star. */
 :root {
-  --bg: #f2f2f2; --panel: #ffffff; --ink: #1d1d1f; --muted: #6e6e73; --faint: #8e8e93; --rule: #e5e5ea; --soft: #e6e6e8;
-  --ring: #e0e0e3; --accent: #636366; --thread: #3a3a3c; --hl: #b3261e; --star: #ffd23f; --plotbg: #ffffff;
-  --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-  --font-mono: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --bg: #f2f2f2; --panel: #ffffff; --ink: #1d1d1f; --muted: #5f5f66; --faint: #72727a; --rule: #e3e3e6; --soft: #e6e6e8;
+  --line: #c4c4ca; --accent: #55555b; --thread: #3a3a3c; --hl: #a8261c; --star: #ffd23f; --plotbg: #ffffff;
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: var(--font-sans);
+  --ease: 140ms cubic-bezier(0.2, 0, 0, 1);
+  --chev: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%235f5f66' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4.5 6.5 8 10l3.5-3.5'/%3E%3C/svg%3E");
   color-scheme: light;
 }
 * { box-sizing: border-box; }
-body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.5 var(--font-sans); }
-a { color: inherit; }
-input, select, button, summary { font: inherit; color: var(--ink); background: transparent; border: 0; border-radius: 8px; min-height: 36px; padding: 0 12px; }
-input, select { background: var(--panel); box-shadow: inset 0 0 0 1px var(--ring); }
-button, summary, select { cursor: pointer; }
-button:hover, summary:hover { background: var(--soft); }
-select:hover, input:hover { box-shadow: inset 0 0 0 1px var(--faint); }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/20px var(--font-sans); -webkit-font-smoothing: antialiased; }
+a { color: inherit; text-decoration-color: var(--line); text-underline-offset: 3px; }
+a:hover { text-decoration-color: currentColor; }
+.ico { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; display: block; }
+
+/* controls: one height, one radius, one chevron */
+input, select, button, summary { font: inherit; color: var(--ink); background-color: transparent; border: 0; border-radius: 8px; height: 36px; padding: 0 12px; transition: background-color var(--ease), color var(--ease), box-shadow var(--ease); }
+input, select { background-color: var(--panel); box-shadow: inset 0 0 0 1px var(--rule); }
+select { appearance: none; -webkit-appearance: none; padding-right: 32px; text-overflow: ellipsis; background-image: var(--chev); background-repeat: no-repeat; background-position: right 10px center; }
+input[type="checkbox"] { width: 16px; height: 16px; margin: 0; padding: 0; box-shadow: none; accent-color: var(--ink); flex: none; }
+input[type="search"]::-webkit-search-cancel-button { display: none; }
+input[type="number"] { -moz-appearance: textfield; }
+input[type="number"]::-webkit-inner-spin-button { display: none; }
+button, summary, select, label:has(input[type="checkbox"]) { cursor: pointer; }
+button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; white-space: nowrap; }
+button:hover, summary:hover, details[open] > summary { background-color: var(--soft); }
+button:active { transform: scale(0.98); }
+select:hover, input:not([type="checkbox"]):hover { box-shadow: inset 0 0 0 1px var(--line); }
 button:disabled { opacity: 0.5; cursor: default; }
 :focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
-button.on, button.on:hover { background: var(--ink); color: #fff; }
+button.on, button.on:hover { background-color: var(--ink); color: #fff; }
 .muted { color: var(--muted); }
-.small { font-size: 13px; }
+sub { font-size: 0.75em; line-height: 0; }
 
-header { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; padding: 12px 24px; background: var(--panel); }
-.brand { display: flex; align-items: center; gap: 10px; text-decoration: none; }
-.brand img { width: 34px; height: 34px; }
-.brand span { font-size: 18px; font-weight: 700; }
-header label { display: flex; align-items: center; gap: 8px; color: var(--muted); }
+header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 24px; padding: 12px 24px; background: var(--panel); }
+.brand { display: flex; align-items: center; gap: 12px; text-decoration: none; }
+.brand img { width: 32px; height: 32px; }
+.brand span { font-size: 16px; font-weight: 600; }
+header > label { display: flex; align-items: center; gap: 8px; color: var(--muted); }
 select#dataset { max-width: 340px; }
-#search { display: flex; gap: 6px; flex: 1 1 280px; max-width: 480px; }
-#sid { flex: 1; min-width: 0; font-variant-numeric: tabular-nums; }
-.hmenu { margin-left: auto; display: flex; gap: 4px; align-items: center; }
-.hmenu > a { font-size: 13px; color: var(--faint); padding: 0 8px; }
+#search { position: relative; display: flex; flex: 1 1 280px; max-width: 420px; }
+#search .ico { position: absolute; left: 12px; top: 10px; color: var(--faint); pointer-events: none; }
+#sid { flex: 1; min-width: 0; padding: 0 64px 0 36px; font-variant-numeric: tabular-nums; }
+#sid::placeholder { color: var(--faint); }
+#search button { position: absolute; right: 4px; top: 4px; height: 28px; padding: 0 12px; border-radius: 4px; color: var(--muted); }
+#search button:hover { color: var(--ink); }
+.hmenu { margin: 0 -12px 0 auto; display: flex; align-items: center; }
 details { position: relative; }
-summary { list-style: none; display: inline-flex; align-items: center; }
+summary { list-style: none; display: inline-flex; align-items: center; padding-right: 32px; background-image: var(--chev); background-repeat: no-repeat; background-position: right 10px center; }
 summary::-webkit-details-marker { display: none; }
-.menu { position: absolute; right: 0; z-index: 10; margin-top: 6px; background: var(--panel); box-shadow: 0 0 0 1px var(--ring), 0 6px 20px rgba(0, 0, 0, 0.06); border-radius: 10px; padding: 6px; display: flex; flex-direction: column; gap: 2px; min-width: 260px; }
-.menu label { display: flex; gap: 10px; align-items: center; min-height: 36px; padding: 0 8px; color: var(--ink); }
-.menu button { text-align: left; }
-.banner { padding: 6px 24px; font-size: 13px; color: #6b5a00; background: #fff6d6; }
+.menu { position: absolute; right: 0; z-index: 10; margin-top: 4px; background: var(--panel); box-shadow: 0 0 0 1px var(--rule), 0 8px 24px rgba(0, 0, 0, 0.08); border-radius: 12px; padding: 4px; display: flex; flex-direction: column; min-width: 264px; }
+.menu label { display: flex; gap: 8px; align-items: center; height: 36px; padding: 0 12px; }
+.menu label select { margin-left: auto; height: 28px; }
+.menu button { justify-content: flex-start; }
+.menu button .muted { margin-left: auto; padding-left: 24px; }
+.banner { padding: 8px 24px; font-size: 13px; line-height: 16px; color: var(--muted); background: var(--panel); border-top: 1px solid var(--rule); }
+.banner b { font-weight: 600; color: var(--ink); }
 
-.toolbar { padding: 18px 24px 12px; display: flex; flex-direction: column; gap: 10px; }
-.tb-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
-.tb-count { margin: 0; font-size: 15px; }
-#count { font-size: 26px; font-weight: 700; font-variant-numeric: tabular-nums; margin-right: 6px; }
-#countof { color: var(--muted); font-size: 14px; }
-#status { font-size: 13px; color: var(--muted); }
-.tb-actions { margin-left: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 2px; }
-.tb-label { font-size: 13px; color: var(--muted); margin-right: 2px; }
-#addfilter { color: var(--muted); font-size: 14px; }
-.filter { display: inline-flex; flex-wrap: nowrap; align-items: center; gap: 6px; padding: 3px 4px 3px 6px; background: var(--panel); border-radius: 999px; font-size: 14px; color: var(--muted); }
-.filter select, .filter input { min-height: 28px; box-shadow: none; background: #f5f5f7; border-radius: 999px; font-size: 14px; }
-.filter select { max-width: 190px; padding: 0 8px; color: var(--ink); }
-.filter input { width: 72px; padding: 0 10px; }
-.filter .hint { color: var(--faint); font-size: 12px; white-space: nowrap; }
-.filter button { color: var(--faint); padding: 0 8px; min-height: 28px; border-radius: 999px; }
-#selbar { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; }
-#selbar[hidden] { display: none; }
-#selbar label { display: inline-flex; gap: 6px; align-items: center; font-size: 14px; }
+.toolbar { padding: 20px 24px 16px; display: flex; flex-direction: column; gap: 12px; }
+.tb-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; min-height: 36px; }
+.tb-count { margin: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; }
+#count { font-size: 28px; line-height: 36px; font-weight: 600; font-variant-numeric: tabular-nums; }
+#countof, #status { color: var(--muted); }
+#status { padding-top: 8px; }  /* on the baseline of the count */
+.tb-actions { margin: 0 -12px 0 auto; display: flex; flex-wrap: wrap; align-items: center; }
+.tb-actions .menu { right: 12px; }
+.tb-split { align-items: flex-start; column-gap: 32px; }
+.colourby { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.colourby label { white-space: nowrap; display: inline-flex; gap: 8px; align-items: center; color: var(--muted); }
+#colorby { max-width: 220px; }
+.legend { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.legend canvas { width: 120px; height: 8px; border-radius: 4px; }
+#filters { flex: 1 1 320px; }
+#addfilter { color: var(--muted); padding: 0 12px 0 8px; gap: 4px; }
+#addfilter:hover { color: var(--ink); }
+.filter { display: inline-flex; align-items: center; gap: 8px; height: 36px; padding: 0 4px; background: var(--panel); box-shadow: inset 0 0 0 1px var(--rule); border-radius: 8px; color: var(--muted); }
+.filter select, .filter input { height: 28px; box-shadow: none; border-radius: 4px; }
+.filter select { max-width: 184px; padding-left: 8px; padding-right: 28px; background-position: right 6px center; }
+.filter input { width: 64px; padding: 0 8px; background-color: var(--bg); font-variant-numeric: tabular-nums; }
+.filter .hint { color: var(--faint); font-size: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.filter button { width: 28px; height: 28px; padding: 0; border-radius: 4px; color: var(--muted); }
+#selbar { display: inline-flex; flex-wrap: wrap; align-items: center; }
+#selbar label { display: inline-flex; gap: 8px; align-items: center; padding: 0 12px; }
 
 .layout { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 16px; padding: 0 24px 24px; }
 #center { flex: 999 1 520px; min-width: 0; }
-.plotbar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px 16px; margin-bottom: 10px; font-size: 13px; color: var(--muted); }
-.plotbar label { color: var(--muted); display: inline-flex; gap: 8px; align-items: center; }
-#colorby { max-width: 220px; min-height: 30px; font-size: 13px; }
-.legend { display: flex; align-items: center; gap: 8px; font-size: 13px; font-variant-numeric: tabular-nums; }
-.legend canvas { width: 110px; height: 8px; border-radius: 4px; }
-.views { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
-.view { position: relative; background: var(--plotbg); border-radius: 12px; height: 300px; overflow: hidden; }
+.views { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.view { position: relative; background: var(--plotbg); border-radius: 12px; height: 320px; overflow: hidden; }
 .views.one { grid-template-columns: minmax(0, 1fr); }
 .views.one .view { display: none; }
 .views.one .view.big { display: block; height: min(760px, calc(100vh - 160px)); min-height: 420px; }
-.view .title { position: absolute; top: 4px; left: 12px; font-size: 13px; font-weight: 500; color: #3a3a3c; z-index: 2; pointer-events: none; }
-.view .deck { position: absolute; left: 44px; right: 8px; top: 24px; bottom: 32px; }
-.view.v3d .deck { left: 0; right: 0; top: 0; bottom: 0; }
+.view .title { position: absolute; top: 12px; left: 16px; font-weight: 500; z-index: 2; pointer-events: none; }
+.view .title .muted { font-weight: 400; font-size: 13px; margin-left: 4px; }
+/* the plot area; the same numbers as PAD in app.js */
+.view .deck { position: absolute; left: 64px; right: 16px; top: 44px; bottom: 44px; }
+.view.v3d .deck { left: 0; right: 0; top: 44px; bottom: 0; }
 .view svg.axes { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 1; }
-.axes text { fill: var(--faint); font: 11px var(--font-sans); }
-.axes .lab { fill: var(--muted); font: 12px var(--font-sans); }
-.axes line { stroke: #c7c7cc; }
+.axes text { fill: var(--faint); font: 11px var(--font-sans); font-variant-numeric: tabular-nums; }
+.axes .lab { fill: var(--muted); font-size: 12px; }
+.axes line, .axes path.frame { stroke: var(--line); fill: none; shape-rendering: crispEdges; }
 .axes path.lasso { fill: none; stroke: var(--ink); stroke-width: 1.5; stroke-dasharray: 4 3; }
 .views.lassoing .view:not(.v3d) svg.axes { pointer-events: auto; cursor: crosshair; }
-.view .grow { position: absolute; top: 2px; right: 4px; z-index: 3; min-height: 26px; padding: 0 8px; font-size: 12px; color: #a1a1a6; }
+.view .grow { position: absolute; top: 8px; right: 8px; z-index: 3; width: 28px; height: 28px; padding: 0; color: var(--faint); }
 .view .grow:hover { color: var(--ink); }
-.vctl { position: absolute; top: 2px; left: 8px; right: 76px; z-index: 2; display: flex; gap: 4px; align-items: center; font-size: 12px; color: var(--muted); }
-.vctl select { font-size: 12px; min-height: 24px; padding: 0 6px; border-radius: 6px; max-width: 48%; min-width: 0; flex: 0 1 auto; box-shadow: none; background: #f5f5f7; }
+.views.one .view.big .grow { width: auto; padding: 0 8px; }
+.vctl { position: absolute; top: 8px; left: 8px; right: 44px; z-index: 2; display: flex; gap: 4px; align-items: center; color: var(--muted); }
+.vctl select { height: 28px; padding: 0 28px 0 8px; font-weight: 500; max-width: 48%; min-width: 0; flex: 0 1 auto; box-shadow: none; background-position: right 6px center; }
+.vctl select:hover { box-shadow: none; background-color: var(--bg); }
 .vctl:has(select:nth-of-type(2):not([hidden])) select { max-width: 31%; }
 
-#star { flex: 0 1 460px; min-width: 0; padding: 20px 22px; background: var(--panel); border-radius: 12px; }
+#star { flex: 0 1 460px; min-width: 0; padding: 20px 24px 24px; background: var(--panel); border-radius: 12px; }
+@media (min-width: 1101px) { .layout:not(.wide) #star { position: sticky; top: 16px; } }
 .layout.wide #star { flex-basis: 100%; max-width: none; }
 .layout.wide #corner { max-width: 960px; }
-#star .idlabel { margin: 0; font-size: 12px; color: var(--faint); }
-#star h2 { margin: 0; font-size: 16px; font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-#star .links { font-size: 13px; color: var(--muted); margin: 2px 0 0; }
+#star .idlabel { margin: 0; font-size: 12px; line-height: 16px; color: var(--faint); }
+#star h2 { margin: 0; font-size: 16px; line-height: 24px; font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+#star .links { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 8px 0 0; font-size: 13px; }
 #star .health { margin: 16px 0 0; font-size: 13px; color: var(--muted); }
-#star .health.bad { color: var(--hl); font-weight: 600; font-size: 14px; }
-.agebig { margin: 18px 0 0; font-size: 44px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
-.agebig .u { font-size: 17px; font-weight: 400; color: var(--ink); }
-.agebig .r { font-size: 13px; font-weight: 400; color: var(--faint); margin-left: 6px; }
-#thread { width: 100%; height: 56px; display: block; margin-top: 10px; }
-.nums { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 12px; }
+#star .health.bad { color: var(--hl); font-weight: 500; }
+.agebig { margin: 16px 0 0; display: flex; align-items: baseline; gap: 8px; font-size: 44px; font-weight: 600; line-height: 44px; font-variant-numeric: tabular-nums; }
+.agebig .u { font-size: 16px; line-height: 20px; font-weight: 400; }
+.agebig .r { font-size: 13px; line-height: 20px; font-weight: 400; color: var(--muted); }
+#thread { width: 100%; height: 56px; display: block; margin-top: 12px; }
+.nums { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin-top: 16px; }
 .nums p { margin: 0; }
-.nums .k { font-size: 12px; color: var(--faint); }
-.nums .v { font-size: 17px; font-weight: 600; font-variant-numeric: tabular-nums; }
-.tabs { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 16px; border-bottom: 1px solid #ededf0; }
-.tabs button { font-size: 14px; border-bottom: 2px solid transparent; border-radius: 0; padding: 0 2px; color: var(--faint); }
+.nums .k { font-size: 12px; line-height: 16px; color: var(--faint); }
+.nums .v { font-size: 16px; line-height: 24px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.nums .q { font-size: 12px; line-height: 16px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.tabs { display: flex; flex-wrap: wrap; gap: 0 16px; margin-top: 16px; border-bottom: 1px solid var(--rule); }
+.tabs button { border-radius: 0; padding: 0; color: var(--muted); margin-bottom: -1px; box-shadow: inset 0 -2px 0 transparent; }
 .tabs button:hover { background: none; color: var(--ink); }
-.tabs button[aria-selected="true"] { border-bottom-color: var(--ink); color: var(--ink); font-weight: 600; }
-#corner { width: 100%; display: block; margin: 10px 0; }
-table { border-collapse: collapse; width: 100%; font-size: 13px; margin: 10px 0; }
-th, td { padding: 6px 6px; text-align: right; border-bottom: 1px solid #f0f0f2; font-variant-numeric: tabular-nums; }
-th:first-child, td:first-child { text-align: left; }
-th { color: var(--faint); font-weight: 400; }
-.empty { color: var(--muted); padding: 40px 0; }
-#orbit { margin-top: 10px; }
-.orbit-head { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; font-size: 13px; padding: 4px 0; }
-.orbit-head label { color: var(--muted); display: inline-flex; gap: 4px; align-items: center; }
-.orbit-plots { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 8px 0 4px; }
-.orbit-plots canvas { width: 100%; aspect-ratio: 1; background: #fafafa; border-radius: 8px; }
-.orbit-stats { font-size: 13px; line-height: 1.6; font-variant-numeric: tabular-nums; }
+.tabs button:active { transform: none; }
+.tabs button[aria-selected="true"] { box-shadow: inset 0 -2px 0 var(--ink); color: var(--ink); font-weight: 500; }
+.panelnote { margin: 12px 0 0; font-size: 13px; color: var(--muted); }
+#corner { width: 100%; display: block; margin: 12px 0 0; }
+table { border-collapse: collapse; width: 100%; font-size: 13px; line-height: 20px; margin: 12px 0 0; }
+th, td { padding: 6px 0 5px 12px; text-align: right; border-bottom: 1px solid var(--rule); font-variant-numeric: tabular-nums; }
+th:first-child, td:first-child { text-align: left; padding-left: 0; }
+tr:last-child td { border-bottom: 0; }
+th { color: var(--muted); font-weight: 400; }
+th[colspan] { color: var(--ink); font-weight: 500; }
+td.tnote { color: var(--muted); padding-top: 12px; }
+.empty { color: var(--muted); margin: 0; }
+.empty b { display: block; margin-bottom: 4px; font-weight: 500; color: var(--ink); }
+.empty-axis { display: block; width: 100%; height: 40px; margin: 20px 0 16px; overflow: visible; }
+.empty-axis text { fill: var(--faint); font: 11px var(--font-sans); }
+.howto { display: grid; grid-template-columns: auto 1fr; gap: 4px 16px; margin: 0; padding-top: 16px; border-top: 1px solid var(--rule); font-size: 13px; }
+.howto dt { color: var(--ink); } .howto dd { margin: 0; color: var(--muted); }
+.orbit-head { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; margin-top: 12px; }
+.orbit-head label { color: var(--muted); display: inline-flex; gap: 8px; align-items: center; }
+#orbP { width: 36px; padding: 0; margin-left: auto; color: var(--muted); }
+.orbit-plots { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 12px 0 0; }
+.orbit-plots canvas { width: 100%; aspect-ratio: 1; }
+.orbit-stats { font-size: 13px; }
+.orbit-stats .nums { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-top: 12px; }
 
-#popage { margin: 0 24px 16px; background: var(--panel); border-radius: 12px; padding: 14px 18px; }
-.pophead { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; font-size: 14px; }
-.pophead label { color: var(--muted); display: inline-flex; gap: 6px; align-items: center; }
-.pophead h2 { margin: 0; font-size: 15px; font-weight: 600; }
-#popcv { width: 100%; height: 300px; display: block; margin: 6px 0; }
-#popsum { font-size: 13px; line-height: 1.6; font-variant-numeric: tabular-nums; }
-.popnote { font-size: 13px; margin-top: 6px; max-width: 980px; }
-footer { color: var(--faint); font-size: 12px; padding: 4px 24px 24px; }
+#popage { margin: 0 24px 24px; background: var(--panel); border-radius: 12px; padding: 20px 24px 24px; }
+.pophead { display: flex; flex-wrap: wrap; gap: 8px 24px; align-items: center; }
+.pophead h2 { margin: 0; font-size: 16px; line-height: 24px; font-weight: 600; }
+.popkeys { display: flex; flex-wrap: wrap; gap: 8px 20px; margin-left: auto; }
+.popkeys label { display: inline-flex; gap: 8px; align-items: center; }
+.popkeys svg { width: 24px; height: 8px; fill: none; }
+#popcv { width: 100%; height: 320px; display: block; margin: 16px 0 0; }
+.popfoot { display: grid; grid-template-columns: minmax(280px, 440px) minmax(0, 1fr); gap: 16px 48px; margin-top: 16px; align-items: start; }
+#popsum table { margin: 0; }
+.popnote { font-size: 13px; color: var(--muted); max-width: 640px; }
+.popnote p { margin: 0 0 8px; }
+.popnote summary { height: 28px; padding: 0 28px 0 8px; margin-left: -8px; background-position: right 6px center; }
+.popnote details p { margin: 8px 0 0; }
+footer { color: var(--muted); font-size: 12px; line-height: 16px; padding: 0 24px 24px; }
+footer p { margin: 0 0 4px; max-width: 960px; }
 @media (max-width: 1100px) { #star { flex-basis: 100%; } }
-@media (max-width: 700px) { .views { grid-template-columns: minmax(0, 1fr); } header, .toolbar, .layout { padding-left: 16px; padding-right: 16px; } .hmenu, .tb-actions { margin-left: 0; } }
+@media (max-width: 700px) {
+  .views, .popfoot { grid-template-columns: minmax(0, 1fr); }
+  header, .toolbar, .layout, .banner, footer { padding-left: 16px; padding-right: 16px; }
+  #popage { margin-left: 16px; margin-right: 16px; padding: 16px; } #star { padding: 16px; }
+  .hmenu, .tb-actions { margin-left: -12px; } .popkeys { margin-left: 0; }
+  header > label { width: 100%; } select#dataset { flex: 1; min-width: 0; max-width: none; } #search { max-width: none; }
+  .tb-actions .menu { right: auto; left: 0; } .hmenu .menu { right: auto; left: 0; }
+  .filter { flex-wrap: wrap; height: auto; padding: 4px; } .orbit-stats .nums { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; scroll-behavior: auto !important; } }
 </style>
 </head>
 <body>
+<svg hidden xmlns="http://www.w3.org/2000/svg">
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+  <symbol id="i-grow" viewBox="0 0 24 24"><path d="M15 4h5v5M20 4l-6 6M9 20H4v-5M4 20l6-6"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><path d="M9 5v14M15 5v14"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 5v14l11-7z"/></symbol>
+</svg>
 <header>
   <a class="brand" href="./"><img src="logo.png" alt=""><span>DECIMA explorer</span></a>
   <label>Catalogue <select id="dataset"></select></label>
-  <form id="search"><input type="search" id="sid" aria-label="Gaia source_id" placeholder="Gaia source_id" inputmode="numeric" autocomplete="off"><button>Find</button></form>
+  <form id="search" role="search"><svg class="ico" aria-hidden="true"><use href="#i-search"/></svg><input type="search" id="sid" aria-label="Gaia source_id" placeholder="Gaia source_id" inputmode="numeric" autocomplete="off"><button>Find</button></form>
   <div class="hmenu">
     <details>
       <summary>View</summary>
@@ -152,69 +216,73 @@ footer { color: var(--faint); font-size: 12px; padding: 4px 24px 24px; }
         <label>Age axis <select id="ageaxis"><option value="lin">Gyr</option><option value="log">log</option></select></label>
       </div>
     </details>
-    <a href="https://github.com/teresa-su/decima/issues" class="small">Report a problem</a>
   </div>
 </header>
-<div class="banner">Preliminary results. Not for citation or redistribution. Questions: <a href="https://github.com/teresa-su/decima/issues">GitHub issues</a>.</div>
+<div class="banner"><b>Preliminary results.</b> Not for citation or redistribution. Questions and problems: <a href="https://github.com/teresa-su/decima/issues">GitHub issues</a></div>
 <section class="toolbar" aria-label="Sample">
   <div class="tb-row">
     <p class="tb-count"><span id="count">–</span> <span id="countof"></span></p>
-    <span id="status">loading…</span>
+    <span id="status" role="status">Loading…</span>
     <div class="tb-actions">
       <button id="more" hidden></button>
       <button id="lasso" title="Draw a loop in the Kiel, colour–magnitude, sky or custom plots. Loops in several plots combine (AND).">Lasso</button>
-      <span id="selbar" hidden><button id="clearsel">Clear selection</button>
-        <label><input type="checkbox" id="hideunsel"> Hide unselected stars</label></span>
       <button id="popbtn" title="Stacked posteriors and the deconvolved age distribution of the stars passing the filters and selection">Population age</button>
+      <button id="copylink" title="Copy a link that reproduces the catalogue, filters, plots, lassos and selected star">Copy link</button>
       <details>
         <summary>Download</summary>
         <div class="menu">
-          <button id="dlsel" title="Plotted columns (medians, errors, inputs, kinematics) of all stars that pass">Table of plotted columns (CSV)</button>
-          <button id="dlsum" title="DECIMA percentiles, diagnostics and inputs. 1 request per star">DECIMA summaries (CSV, up to 5,000 stars)</button>
-          <button id="dlsamp" title="DECIMA posterior samples. 1 request per star">Posterior samples (CSV.gz, up to 5,000 stars)</button>
+          <button id="dlsel" title="Plotted columns (medians, errors, inputs, kinematics) of all stars that pass">Plotted columns <span class="muted">CSV, all stars</span></button>
+          <button id="dlsum" title="DECIMA percentiles, diagnostics and inputs. 1 request per star">DECIMA summaries <span class="muted">CSV, up to 5,000</span></button>
+          <button id="dlsamp" title="DECIMA posterior samples. 1 request per star">Posterior samples <span class="muted">CSV.gz, up to 5,000</span></button>
         </div>
       </details>
-      <button id="copylink" title="Copy a link that reproduces the catalogue, filters, plots, lassos and selected star">Copy link</button>
     </div>
   </div>
-  <div class="tb-row" id="filters"><span class="tb-label">Filters</span><button id="addfilter">Add filter</button>
+  <div class="tb-row tb-split">
+    <div class="colourby">
+      <label>Colour by <select id="colorby"></select></label>
+      <span class="legend"><span id="lmin"></span><canvas id="lbar" width="140" height="10"></canvas><span id="lmax"></span></span>
+    </div>
+    <div class="tb-row" id="filters"><button id="addfilter"><svg class="ico" aria-hidden="true"><use href="#i-plus"/></svg>Add filter</button>
+      <span id="selbar" hidden><button id="clearsel">Clear selection</button><label><input type="checkbox" id="hideunsel"> Hide unselected stars</label></span></div>
   </div>
 </section>
 <div class="layout" id="layout">
   <main id="center">
-    <div class="plotbar">
-      <span class="muted">Click a star in any plot to open it. Drag to pan, scroll to zoom.</span>
-      <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px">
-        <label>Colour by <select id="colorby"></select></label>
-        <span class="legend"><span id="lmin"></span><canvas id="lbar" width="140" height="10"></canvas><span id="lmax"></span></span>
-      </div>
-    </div>
     <section class="views">
       <div class="view" id="v-kiel"><span class="title">Kiel</span></div>
       <div class="view" id="v-cmd"><span class="title">Colour–magnitude</span></div>
       <div class="view" id="v-sky"><span class="title">Sky, Galactic</span></div>
-      <div class="view v3d" id="v-3d"><span class="title">Galactocentric 3-D (kpc, drag to rotate)</span></div>
+      <div class="view v3d" id="v-3d"><span class="title">Galactocentric 3-D <span class="muted">kpc, drag to rotate</span></span></div>
       <div class="view" id="v-c1"></div>
       <div class="view" id="v-c2"></div>
     </section>
   </main>
-  <section id="star" aria-label="Selected star"><p class="empty">Click a star in any plot, or find one by its Gaia source_id.</p></section>
+  <section id="star" aria-label="Selected star">
+    <p class="empty"><b>No star selected</b>Click a star in any plot, or find one by its Gaia source_id.</p>
+    <svg class="empty-axis" id="emptyaxis" aria-hidden="true"></svg>
+    <dl class="howto"><dt>Pan</dt><dd>Drag a plot</dd><dt>Zoom</dt><dd>Scroll on a plot</dd><dt>Select a group</dt><dd>Lasso, then draw a loop</dd></dl>
+  </section>
 </div>
 <section id="popage" hidden>
-  <div class="pophead"><h2>Population age of the stars passing the filters and selection</h2>
-    <label><input type="checkbox" id="pop_dec" checked> Deconvolved</label>
-    <label><input type="checkbox" id="pop_stack" checked> Stacked posteriors</label>
-    <label><input type="checkbox" id="pop_prior" checked> DECIMA prior</label>
-    <span id="popstatus" class="muted"></span></div>
+  <div class="pophead"><h2>Population age</h2><span id="popstatus" class="muted"></span>
+    <div class="popkeys">
+      <label><input type="checkbox" id="pop_dec" checked><svg aria-hidden="true"><path d="M0 4h24" stroke="#1d1d1f" stroke-width="2"/></svg>Deconvolved</label>
+      <label><input type="checkbox" id="pop_stack" checked><svg aria-hidden="true"><path d="M0 4h24" stroke="#5f5f66" stroke-width="1.5" stroke-dasharray="5 3"/></svg>Stacked posteriors</label>
+      <label><input type="checkbox" id="pop_prior" checked><svg aria-hidden="true"><path d="M0 4h24" stroke="#72727a" stroke-width="1.5" stroke-dasharray="1.5 2.5"/></svg>DECIMA prior</label>
+    </div></div>
   <canvas id="popcv"></canvas>
-  <div id="popsum"></div>
-  <div class="muted popnote">Deconvolved: maximum-likelihood population age distribution. Each star's posterior is divided by DECIMA's
-  marginal age prior (flat in log age with a Kroupa IMF over the MIST grid, 0–20 Gyr). The population histogram (0.25 Gyr bins) is fitted
-  by EM with light smoothing. The band is 16–84 % of 20 bootstrap resamples (statistical only). Stacked: the mean of the posteriors, which still
-  contains the prior and every star's uncertainty. Giant ages can pile up at the 20 Gyr grid edge. Turn-off stars and subgiants have
-  the most reliable ages.</div>
+  <div class="popfoot">
+    <div id="popsum"></div>
+    <div class="popnote"><p>Giant ages can pile up at the 20 Gyr grid edge. Turn-off stars and subgiants have the most reliable ages.</p>
+      <details><summary>How this is computed</summary>
+      <p>Deconvolved: maximum-likelihood population age distribution. Each star's posterior is divided by DECIMA's marginal age prior
+      (flat in log age with a Kroupa IMF over the MIST grid, 0–20 Gyr). The population histogram (0.25 Gyr bins) is fitted by EM with light
+      smoothing. The band is 16–84 % of 20 bootstrap resamples (statistical only).</p>
+      <p>Stacked: the mean of the posteriors, which still contains the prior and every star's uncertainty.</p></details></div>
+  </div>
 </section>
-<footer><p id="subtitle" style="margin: 0 0 4px"></p><p id="foot" style="margin: 0"></p></footer>
+<footer><p id="subtitle"></p><p id="foot"></p></footer>
 <script src="https://cdn.jsdelivr.net/npm/deck.gl@8.9.36/dist.min.js"></script>
 <script type="module" src="app.js"></script>
 </body>

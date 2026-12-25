@@ -69,7 +69,7 @@ function niceTicks(lo, hi, n) {
 
 function tickFmt(step) {  // enough decimals to separate neighbouring ticks
   const d = Math.max(0, Math.min(6, -Math.floor(Math.log10(step) + 1e-9) + (/^2\.5/.test(step.toExponential()) ? 1 : 0)));
-  return (t) => (Math.abs(t) < step * 1e-6 ? 0 : t).toFixed(d);
+  return (t) => (Math.abs(t) < step * 1e-6 ? 0 : t).toFixed(d).replace('-', '−');
 }
 
 export function errDecimals(lo, hi) {  // two significant figures on the smaller error
@@ -83,7 +83,7 @@ export function drawCorner(canvas, cols, opts = {}) {
   const smooth = opts.smooth !== false;
   const nb = smooth ? 64 : (opts.bins || 28);
   const dpr = window.devicePixelRatio || 1;
-  const n = cols.length, padL = 62, padB = 66, padT = 30, gap = 5, padR = 10;
+  const n = cols.length, padL = 60, padB = 60, padT = 28, gap = 8, padR = 8;
   const W = canvas.clientWidth;
   const cell = (W - padL - padR - gap * (n - 1)) / n, H = padT + n * cell + gap * (n - 1) + padB;
   canvas.width = W * dpr; canvas.height = H * dpr; canvas.style.height = H + 'px';
@@ -138,7 +138,7 @@ export function drawCorner(canvas, cols, opts = {}) {
       // title: p50^{+..}_{-..}
       if (Number.isFinite(p50)) {
         const ep = p84 - p50, em = p50 - p16, dd = errDecimals(em, ep);
-        const main = p50.toFixed(dd), sup = '+' + ep.toFixed(dd), sub = '−' + em.toFixed(dd);
+        const main = p50.toFixed(dd).replace('-', '−'), sup = '+' + ep.toFixed(dd), sub = '−' + em.toFixed(dd);
         g.font = `500 12px ${mono}`; const wm = g.measureText(main).width;
         g.font = `10px ${mono}`; const ws = Math.max(g.measureText(sup).width, g.measureText(sub).width);
         const tx = X + cell / 2 - (wm + 2 + ws) / 2, ty = Y - 9;
