@@ -84,7 +84,7 @@ with sync_playwright() as p:
     # load more
     if pg.is_visible('#more'):
         n0 = pg.evaluate('window.__S.N'); t1 = time.time(); pg.click('#more')
-        pg.wait_for_function(f'window.__S.N > {n0} && !document.querySelector("#status").textContent.startsWith("loading")', timeout=120000)
+        pg.wait_for_function(f'window.__S.N > {n0} && !document.querySelector("#status").textContent.startsWith("Loading")', timeout=120000)
         print(f'load more {n0} -> {pg.evaluate("window.__S.N")} in {time.time() - t1:.1f} s; status:', pg.inner_text('#status'))
     sid = py_decode(12345)[0]
     pg.fill('#sid', str(sid)); t1 = time.time(); pg.click('#search button')
@@ -100,7 +100,7 @@ with sync_playwright() as p:
         ranges = []
         pg.on('request', lambda r: ranges.append(r.headers.get('range')) if 'agehist.bin' in r.url else None)
         pg.click('#popbtn'); t1 = time.time()
-        pg.wait_for_function('window.__popage.res && document.querySelector("#popsum").textContent.includes("median")', timeout=180000)
+        pg.wait_for_function('window.__popage.res && document.querySelector("#popsum").textContent.includes("Median")', timeout=180000)
         n_loaded, keep = pg.evaluate('window.__S.N'), np.array(pg.evaluate('Array.from(window.__S.keep)'))
         off = np.fromfile(os.path.join(data, 'agehist.off'), '<u4'); ab = np.fromfile(os.path.join(data, 'agehist.bin'), np.uint8)
         top = max(int(r.split('-')[1]) + 1 for r in ranges if r)
@@ -122,7 +122,7 @@ with sync_playwright() as p:
         vphi = np.fromfile(os.path.join(data, 'cat', 'vphi.f32'), '<f4'); row = int(np.flatnonzero(np.isfinite(vphi[:1000]))[0])
         t1 = time.time(); pg.evaluate(f'window.__selectRow({row})')
         pg.click('[data-tab="orb"]')  # the orbit is integrated when its tab is opened
-        pg.wait_for_function('document.querySelector("#orbStats") && !document.querySelector("#orbStats").textContent.startsWith("integrating")', timeout=300000)
+        pg.wait_for_function('document.querySelector("#orbStats") && !document.querySelector("#orbStats").textContent.startsWith("Integrating")', timeout=300000)
         print(f'orbit row {row}: {time.time() - t1:.0f} s;', pg.inner_text('#orbStats')[:160])
         pg.screenshot(path=os.path.join(out, 'orbit.png'), full_page=True)
         pg.click('[data-tab="post"]')

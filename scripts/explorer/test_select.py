@@ -3,7 +3,7 @@ import os, sys, time
 from playwright.sync_api import sync_playwright
 url, out = sys.argv[1], sys.argv[2]
 JS_DATA2PAGE = '''([vi, x, y]) => { const S = window.__S, v = S.views[vi], r = v.el.getBoundingClientRect();
-  const W = v.el.clientWidth, H = v.el.clientHeight, L = 44, T = 24, w = W - 8 - L, h = H - 32 - T;
+  const W = v.el.clientWidth, H = v.el.clientHeight, L = 64, T = 44, w = W - 16 - L, h = H - 44 - T;  // PAD in app.js
   const [zx, zy] = v.vs.zoom, [tx, ty] = v.vs.target;
   const u = (x - v.xr[0]) / (v.xr[1] - v.xr[0]), q = (y - v.yr[0]) / (v.yr[1] - v.yr[0]);
   return [r.left + L + w / 2 + (u - tx) * 2 ** zx, r.top + T + h / 2 - (q - ty) * 2 ** zy]; }'''

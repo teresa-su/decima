@@ -14,7 +14,10 @@ const LOAD_STEPS = [500000, 1000000, 2000000];
 const { Deck, OrthographicView, OrbitView, ScatterplotLayer, PointCloudLayer, IconLayer } = deck;
 const $ = (id) => document.getElementById(id);
 const css = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
-const setStatus = (s) => { $('status').textContent = s; };
+const setStatus = (s) => { $('status').textContent = s ? s[0].toUpperCase() + s.slice(1) : ''; };
+const icon = (id) => `<svg class="ico" aria-hidden="true"><use href="#i-${id}"/></svg>`;
+const minus = (s) => String(s).replace(/^-/, '−');   // a true minus sign in displayed numbers
+const PAD = { l: 64, r: 16, t: 44, b: 44 };         // plot area inside a card; the same numbers as .view .deck in index.html
 
 const VIRIDIS = ['#440154', '#482878', '#3e4989', '#31688e', '#26828e', '#1f9e89', '#35b779', '#6ece58', '#b5de2b', '#fde725'];
 const hex = (h) => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
@@ -33,7 +36,7 @@ const COL_LABELS = {
   age: 'age (Gyr, p50)', logage: 'log age (p50)', age_err: 'σ(age) (Gyr)', age_relerr: 'σ(age)/age', logage_err: 'σ(log age)',
   dist: 'distance (kpc, p50)', dist_relerr: 'σ(dist)/dist', A0: 'A0 (p50)', A0_err: 'σ(A0)',
   feh_init: '[Fe/H] initial (p50)', feh_init_err: 'σ([Fe/H] initial)', alpha_init_err: 'σ([α/Fe] initial)', eep: 'EEP (p50)',
-  feh: '[Fe/H] input', alpha: '[α/Fe] input', teff: 'Teff input', logg: 'log g input', ess_frac: 'ESS fraction',
+  feh: '[Fe/H] input', alpha: '[α/Fe] input', teff: 'T_eff input', logg: 'log g input', ess_frac: 'ESS fraction',
   bp_rp: 'BP − RP', M_G: 'M_G', ra: 'RA', dec: 'Dec', l: 'l', b: 'b', x: 'X (kpc)', y: 'Y (kpc)', z: 'Z (kpc)',
   x_snr: 'S/N', x_ruwe: 'RUWE',
   R: 'R (kpc)', vR: 'v_R (km/s)', vphi: 'v_φ (km/s)', vz: 'v_z (km/s)', Lz: 'L_z (kpc km/s)', E: 'E (km²/s²)',
@@ -50,6 +53,11 @@ const PRESETS = {
 };
 const NOT_COLOUR = new Set(['failed', 'ra', 'dec', 'l', 'b', 'x', 'y', 'z']);
 const label = (c) => COL_LABELS[c] || c.replace(/^x_/, '');
+// Labels are written with v_φ, L_z, M_G: real subscripts in SVG and HTML, no underscore in menus (plain text only).
+const SUBS = /(v|L|J|M|T)_(φ|eff|[A-Za-z])/g;
+const plain = (s) => s.replace(SUBS, '$1$2').replace('A0', 'A₀');
+const subHTML = (s) => s.replace(SUBS, '$1<sub>$2</sub>').replace('A0', 'A₀');
+const subSVG = (s) => s.replace(SUBS, '$1<tspan dy="3" font-size="9">$2</tspan><tspan dy="-3">\u200b</tspan>').replace('A0', 'A₀');
 const NEEDED = ['l', 'b', 'teff', 'logg', 'bp_rp', 'M_G', 'x', 'y', 'z', 'failed', 'ess_frac', 'age'];
 
 // S.N: rows loaded (the first S.N of S.Ntot); plots, filters, lassos and the CSV use only these.
@@ -112,13 +120,13 @@ function customControls(v) {
   const box = document.createElement('div'); box.className = 'vctl';
   const pre = document.createElement('select');
   for (const [k, p] of Object.entries(PRESETS)) {
-    const o = document.createElement('option'); o.value = k; o.textContent = p[2];
+    const o = document.createElement('option'); o.value = k; o.textContent = plain(p[2]);
     o.disabled = !presetOk(k); pre.appendChild(o);
   }
-  const oc = document.createElement('option'); oc.value = 'custom'; oc.textContent = 'custom…'; pre.appendChild(oc);
+  const oc = document.createElement('option'); oc.value = 'custom'; oc.textContent = 'Choose axes…'; pre.appendChild(oc);
   pre.value = v.presetKey;
   const mk = (cur) => { const s = document.createElement('select'); s.hidden = true;
-    for (const c of S.meta.cat) { if (c === 'failed') continue; const o = document.createElement('option'); o.value = c; o.textContent = label(c); s.appendChild(o); }
+    for (const c of S.meta.cat) { if (c === 'failed') continue; const o = document.createElement('option'); o.value = c; o.textContent = plain(label(c)); s.appendChild(o); }
     s.value = cur; return s; };
   const sx = mk(v.x), sy = mk(v.y), vs = document.createElement('span'); vs.textContent = 'vs';
   sx.hidden = sy.hidden = vs.hidden = v.presetKey !== 'custom';
@@ -141,7 +149,7 @@ function starPath(g, x, y, R) {  // the same star on a 2-D canvas
   g.closePath(); g.fillStyle = '#ffd23f'; g.fill(); g.lineWidth = 1.4; g.lineJoin = 'round'; g.strokeStyle = '#1d1d1f'; g.stroke();
 }
 const VIEW_DEFS = [
-  { id: 'v-kiel', x: 'teff', y: 'logg', xr: [7200, 3200], yr: [5.2, -0.3], xl: 'Teff (K)', yl: 'log g' },
+  { id: 'v-kiel', x: 'teff', y: 'logg', xr: [7200, 3200], yr: [5.2, -0.3], xl: 'T_eff (K)', yl: 'log g' },
   { id: 'v-cmd', x: 'bp_rp', y: 'M_G', xr: null, yr: null, xl: 'BP − RP (not dereddened)', yl: 'M_G (DECIMA distance)', flipY: true },
   { id: 'v-sky', x: 'l', y: 'b', xr: [180, -180], yr: [-90, 90], xl: 'l (deg)', yl: 'b (deg)' },
   { id: 'v-3d', three: true },
@@ -160,26 +168,26 @@ function niceTicks(lo, hi, n) {
 
 function drawAxes(v, vs) {
   const el = v.el, W = el.clientWidth, H = el.clientHeight;
-  const L = 44, R = W - 8, T = 24, B = H - 32, w = R - L, h = B - T;
+  const L = PAD.l, R = W - PAD.r, T = PAD.t, B = H - PAD.b, w = R - L, h = B - T;
   const [zx, zy] = Array.isArray(vs.zoom) ? vs.zoom : [vs.zoom, vs.zoom];
   const sx = 2 ** zx, sy = 2 ** zy, [tx, ty] = vs.target;
   const u0 = tx - w / 2 / sx, u1 = tx + w / 2 / sx, w0 = ty - h / 2 / sy, w1 = ty + h / 2 / sy;
   const [xa, xb] = v.xr, [ya, yb] = v.yr;
   const X = (d) => L + ((d - xa) / (xb - xa) - u0) / (u1 - u0) * w;
   const Y = (d) => B - ((d - ya) / (yb - ya) - w0) / (w1 - w0) * h;
-  let s = '';
-  const tf = (t) => Math.abs(t) >= 1e4 ? `${+(t / 1e3).toPrecision(4)}k` : t;  // keep wide labels (E, L_z) short
+  let s = `<path class="frame" d="M${L - 0.5} ${T}V${B + 0.5}H${R}"/>`;
+  const tf = (t) => minus(Math.abs(t) >= 1e4 ? `${+(t / 1e3).toPrecision(4)}k` : t);  // keep wide labels (E, L_z) short
   for (const t of niceTicks(xa + u0 * (xb - xa), xa + u1 * (xb - xa), Math.max(3, Math.floor(w / 70)))) {
-    const x = X(t); s += `<line x1="${x}" x2="${x}" y1="${B}" y2="${B + 4}"/><text x="${x}" y="${B + 15}" text-anchor="middle">${tf(t)}</text>`;
+    const x = X(t); s += `<line x1="${x}" x2="${x}" y1="${B}" y2="${B + 4}"/><text x="${x}" y="${B + 16}" text-anchor="middle">${tf(t)}</text>`;
   }
   for (const t of niceTicks(ya + w0 * (yb - ya), ya + w1 * (yb - ya), Math.max(3, Math.floor(h / 50)))) {
-    const y = Y(t); s += `<line x1="${L - 4}" x2="${L}" y1="${y}" y2="${y}"/><text x="${L - 6}" y="${y + 3}" text-anchor="end">${tf(t)}</text>`;
+    const y = Y(t); s += `<line x1="${L - 4}" x2="${L}" y1="${y}" y2="${y}"/><text x="${L - 8}" y="${y + 4}" text-anchor="end">${tf(t)}</text>`;
   }
   const poly = S.lassos[v.id];
   if (poly) s += `<path class="lasso" d="M${poly.map(([u, w2]) => `${L + (u - u0) / (u1 - u0) * w},${B - (w2 - w0) / (w1 - w0) * h}`).join('L')}Z"/>`;
   if (v.drawing && v.drawing.length > 1) s += `<path class="lasso" d="M${v.drawing.map(p => p.join(',')).join('L')}"/>`;
-  s += `<text class="lab" x="${(L + R) / 2}" y="${H - 4}" text-anchor="middle">${v.xl}</text>`;
-  s += `<text class="lab" transform="translate(11 ${(T + B) / 2}) rotate(-90)" text-anchor="middle">${v.yl}</text>`;
+  s += `<text class="lab" x="${(L + R) / 2}" y="${H - 10}" text-anchor="middle">${subSVG(v.xl)}</text>`;
+  s += `<text class="lab" transform="translate(16 ${(T + B) / 2}) rotate(-90)" text-anchor="middle">${subSVG(v.yl)}</text>`;
   v.svg.innerHTML = s;
 }
 
@@ -216,7 +224,7 @@ function buildView(def) {
     if (info && info.index >= 0) selectRow(v.rows[info.index]);
   });
   v.vs = v.initial;
-  v.grow = document.createElement('button'); v.grow.className = 'grow'; v.grow.textContent = 'Enlarge';
+  v.grow = document.createElement('button'); v.grow.className = 'grow'; v.grow.innerHTML = icon('grow'); v.grow.title = 'Enlarge this plot'; v.grow.setAttribute('aria-label', 'Enlarge this plot');
   v.grow.onclick = () => enlarge(v); el.appendChild(v.grow);
   if (!def.three) { drawAxes(v, v.initial); setupLasso(v); }
   if (def.custom) customControls(v);
@@ -226,7 +234,7 @@ function buildView(def) {
 function initialView(v) {
   const W = v.div.clientWidth, H = v.div.clientHeight;
   return v.three
-    ? { target: [-4, 0, 0], zoom: Math.log2(Math.min(W, H) / 30), rotationOrbit: -30, rotationX: 25, minZoom: 0, maxZoom: 12 }
+    ? { target: [-4, 0, 0], zoom: Math.log2(Math.min(W, H) / 20), rotationOrbit: -30, rotationX: 25, minZoom: 0, maxZoom: 12 }
     : { target: [0.5, 0.5, 0], zoom: [Math.log2(W), Math.log2(H)] };
 }
 function fitView(v) {  // after a size change: show the whole plot again (lassos are stored in plot units, so they stay)
@@ -236,7 +244,7 @@ function fitView(v) {  // after a size change: show the whole plot again (lassos
 function enlarge(v) {  // one plot at full size, or back to all six
   const on = S.big !== v.id; S.big = on ? v.id : null;
   document.querySelector('.views').classList.toggle('one', on);
-  for (const w of S.views) { w.el.classList.toggle('big', on && w === v); w.grow.textContent = on && w === v ? 'Show all plots' : 'Enlarge'; }
+  for (const w of S.views) { w.el.classList.toggle('big', on && w === v); const big = on && w === v; w.grow.innerHTML = big ? 'Show all plots' : icon('grow'); w.grow.title = big ? '' : 'Enlarge this plot'; w.grow.setAttribute('aria-label', big ? 'Show all plots' : 'Enlarge this plot'); }
   requestAnimationFrame(() => { for (const w of S.views) if (!on || w === v) fitView(w); });
 }
 
@@ -286,7 +294,8 @@ function render() {
     }
     v.deck.setProps({ layers });
   }
-  const [a, b] = rng; $('lmin').textContent = +a.toPrecision(3); $('lmax').textContent = +b.toPrecision(3);
+  const [a, b] = rng, dec = Math.max(0, Math.min(4, 2 - Math.floor(Math.log10(b - a || 1))));  // the same decimals at both ends
+  $('lmin').textContent = minus(a.toFixed(dec)); $('lmax').textContent = minus(b.toFixed(dec));
 }
 
 async function recolour() {
@@ -299,9 +308,9 @@ async function recolour() {
 
 function showCounts() {
   const nsel = S.selMask ? S.keep.reduce((n, r) => n + S.selMask[r], 0) : null;
-  const of = S.N < S.Ntot ? `${S.N.toLocaleString()} loaded (a random subsample of ${S.Ntot.toLocaleString()})` : `${S.N.toLocaleString()} loaded`;
+  const of = S.N < S.Ntot ? `${S.N.toLocaleString()} loaded, a random subsample of ${S.Ntot.toLocaleString()}` : `${S.N.toLocaleString()} loaded`;
   $('count').textContent = (nsel != null ? nsel : S.keep.length).toLocaleString();
-  $('countof').textContent = nsel != null ? `stars in the lasso selection, of ${S.keep.length.toLocaleString()} that pass the filters, of ${of}`
+  $('countof').textContent = nsel != null ? `stars in the lasso, ${S.keep.length.toLocaleString()} pass the filters, of ${of}`
     : `stars pass the filters, of ${of}`;
   setStatus('');
   $('selbar').hidden = nsel == null;
@@ -329,19 +338,20 @@ async function update() { await refilter(); await recolour(); writeURL(); popRef
 function popRows() { return S.selMask ? S.keep.filter(r => S.selMask[r]) : S.keep; }
 async function popRefresh() {
   if (!S.popOn) return;
-  if (!(await popageLoad(BASE, S.N, fetchRange))) { $('popstatus').textContent = 'no age histograms for this dataset'; return; }
+  if (!(await popageLoad(BASE, S.N, fetchRange))) { $('popstatus').textContent = 'No age histograms for this dataset'; return; }
   popageUpdate(popRows(), (t) => { $('popstatus').textContent = t; });
 }
 async function togglePop(on) {
   S.popOn = on; $('popage').hidden = !on; $('popbtn').classList.toggle('on', on); writeURL();
-  if (on) { $('popage').scrollIntoView({ behavior: 'smooth', block: 'start' }); $('popstatus').textContent = 'loading per-star age histograms…'; await popRefresh(); }
+  $('popbtn').setAttribute('aria-pressed', String(on));
+  if (on) { $('popage').scrollIntoView({ behavior: 'smooth', block: 'start' }); $('popstatus').textContent = 'Loading per-star age histograms…'; await popRefresh(); }
 }
 
 // ---------- filters ----------
 function filterRow(f) {
   const row = document.createElement('span'); row.className = 'filter';
   const sel = document.createElement('select');
-  for (const c of S.meta.cat) { if (c === 'failed') continue; const o = document.createElement('option'); o.value = c; o.textContent = label(c); sel.appendChild(o); }
+  for (const c of S.meta.cat) { if (c === 'failed') continue; const o = document.createElement('option'); o.value = c; o.textContent = plain(label(c)); sel.appendChild(o); }
   sel.value = f.col;
   const lo = document.createElement('input'), hi = document.createElement('input');
   for (const [inp, k, ph] of [[lo, 'lo', 'min'], [hi, 'hi', 'max']]) {
@@ -349,11 +359,11 @@ function filterRow(f) {
     inp.onchange = () => { f[k] = inp.value === '' ? NaN : parseFloat(inp.value); update(); };
   }
   const hint = document.createElement('span'); hint.className = 'hint';
-  const showRange = async () => { await loadCol(f.col); const [a, b] = pctRange(S.col[f.col], 0.01, 0.99); hint.textContent = `1–99%: ${+a.toPrecision(3)} – ${+b.toPrecision(3)}`; };
+  const showRange = async () => { await loadCol(f.col); const [a, b] = pctRange(S.col[f.col], 0.01, 0.99); hint.textContent = `1–99 %: ${minus(+a.toPrecision(3))} to ${minus(+b.toPrecision(3))}`; };
   sel.onchange = () => { f.col = sel.value; showRange(); update(); };
-  const x = document.createElement('button'); x.textContent = '✕'; x.title = 'Remove filter'; x.setAttribute('aria-label', 'Remove filter');
+  const x = document.createElement('button'); x.innerHTML = icon('x'); x.title = 'Remove filter'; x.setAttribute('aria-label', 'Remove filter');
   x.onclick = () => { S.filters = S.filters.filter(g => g !== f); row.remove(); update(); };
-  row.append(sel, ' ≥ ', lo, ' ≤ ', hi, hint, x);
+  row.append(sel, '≥', lo, '≤', hi, hint, x);
   showRange();
   return row;
 }
@@ -363,7 +373,7 @@ function addFilter(col, lo = NaN, hi = NaN) {
 
 // ---------- lasso selection (2-D views) ----------
 function toNorm(v, px, py) {  // view-element pixel -> normalised plot coordinates
-  const W = v.el.clientWidth, H = v.el.clientHeight, L = 44, T = 24, w = W - 8 - L, h = H - 32 - T;
+  const W = v.el.clientWidth, H = v.el.clientHeight, L = PAD.l, T = PAD.t, w = W - PAD.r - L, h = H - PAD.b - T;
   const [zx, zy] = Array.isArray(v.vs.zoom) ? v.vs.zoom : [v.vs.zoom, v.vs.zoom], [tx, ty] = v.vs.target;
   return [tx + (px - L - w / 2) / 2 ** zx, ty - (py - T - h / 2) / 2 ** zy];
 }
@@ -561,8 +571,8 @@ async function findSourceId(str) {
 }
 
 // ---------- star panel ----------
-const f = (x, d = 2) => Number.isFinite(x) ? x.toFixed(d) : '—';
-const QROWS = [['age', 'age (Gyr)', 2], ['log_age', 'log age', 3], ['distance', 'distance (pc)', 0], ['A0', 'A0 (mag)', 3],
+const f = (x, d = 2) => Number.isFinite(x) ? minus(x.toFixed(d)) : '–';
+const QROWS = [['age', 'age (Gyr)', 2], ['log_age', 'log age', 3], ['distance', 'distance (pc)', 0], ['A0', 'A<sub>0</sub> (mag)', 3],
   ['feh_init', '[Fe/H] initial', 3], ['alpha_fe_init', '[α/Fe] initial', 3], ['eep', 'EEP', 1]];
 
 function cornerRamp() {
@@ -577,7 +587,7 @@ function drawThread(cv, logAge, p50) {  // the age posterior along a line from 0
   const dpr = window.devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight; if (!W || !H) return;
   cv.width = W * dpr; cv.height = H * dpr; const g = cv.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0);
   const top = Math.max(14, 2 * Math.ceil(Math.max(...ages) / 2)), step = top > 14 ? 4 : 2;
-  const L = 8, R = 8, base = H * 0.38, half = H * 0.3, X = (a) => L + a / top * (W - L - R);
+  const L = 1, R = 1, base = H * 0.38, half = H * 0.3, X = (a) => L + a / top * (W - L - R);
   const mean = ages.reduce((a, b) => a + b, 0) / n, sd = Math.sqrt(ages.reduce((a, b) => a + (b - mean) ** 2, 0) / n);
   const bw = Math.max(0.04, 0.9 * sd * n ** -0.2), G = 300, d = new Float64Array(G + 1);
   for (let k = 0; k <= G; k++) { const t = k / G * top; let s = 0; for (const a of ages) s += Math.exp(-0.5 * ((t - a) / bw) ** 2); d[k] = s; }
@@ -588,7 +598,7 @@ function drawThread(cv, logAge, p50) {  // the age posterior along a line from 0
   for (let k = G; k >= 0; k--) g.lineTo(X(k / G * top), base + Math.max(0.6, d[k] / m * half));
   g.closePath(); g.fill();
   g.fillStyle = css('--faint'); g.font = `11px ${css('--font-sans')}`; g.textAlign = 'center'; g.textBaseline = 'bottom';
-  for (let t = 0; t <= top; t += step) { g.fillRect(X(t) - 0.5, base + half + 2, 1, 4); g.fillText(t === top ? `${t} Gyr` : String(t), t === top ? X(t) - 14 : X(t), H); }
+  for (let t = 0; t <= top; t += step) { g.fillRect(X(t) - 0.5, base + half + 2, 1, 4); g.textAlign = t === 0 ? 'left' : t === top ? 'right' : 'center'; g.fillText(t === top ? `${t} Gyr` : String(t), t === 0 ? 0 : t === top ? W : X(t), H); }
   g.setLineDash([2, 3]); g.strokeStyle = css('--muted'); g.beginPath(); g.moveTo(X(13.8), base - half); g.lineTo(X(13.8), base + half); g.stroke(); g.setLineDash([]);
   starPath(g, X(Number.isFinite(p50) ? p50 : mean), base, 9);
 }
@@ -613,30 +623,30 @@ async function selectRow(row) {
   if (hasKin) tabs.push(['kin', 'Kinematics']); if (hasOrb) tabs.push(['orb', 'Orbit']);
   if (!tabs.some(t => t[0] === S.starTab)) S.starTab = 'post';
   const wide = $('layout').classList.contains('wide');
-  const links = `<p class="links"><a href="${simbad}" target="_blank" rel="noopener">SIMBAD</a>, download <a href="#" id="dlsum1">summary</a>${hasS ? ' or <a href="#" id="dlsamp1">samples</a>' : ''} (CSV)${okS ? `, <a href="#" id="wide">${wide ? 'smaller corner plot' : 'larger corner plot with [α/Fe] and EEP'}</a>` : ''}. Row ${row.toLocaleString()}, fetched in ${dt.toFixed(0)} ms.</p>`;
+  const links = `<p class="links"><a href="${simbad}" target="_blank" rel="noopener">SIMBAD</a><a href="#" id="dlsum1">Summary CSV</a>${hasS ? '<a href="#" id="dlsamp1">Samples CSV</a>' : ''}</p>`;
   const health = failed ? '<p class="health bad">The fit failed. Do not use these values.</p>'
-    : `<p class="health${I.ess_frac < 0.01 ? ' bad' : ''}">${I.ess_frac < 0.01 ? 'Low effective sample size: use with care. ' : ''}About ${Math.round(ess).toLocaleString()} effective samples (ESS fraction ${f(I.ess_frac, 3)}). Bands ${bands}${I.par_valid > 0 ? ', parallax used in stage 2' : ''}.</p>`;
-  let h = `<p class="idlabel">Gaia ${gdr} source_id</p><h2>${sid}</h2>`;
+    : `<p class="health${I.ess_frac < 0.01 ? ' bad' : ''}">${I.ess_frac < 0.01 ? 'Low effective sample size: use with care. ' : ''}${Math.round(ess).toLocaleString()} effective samples (ESS fraction ${f(I.ess_frac, 3)}). Bands ${bands}${I.par_valid > 0 ? ', parallax used in stage 2' : ''}</p>`;
+  let h = `<p class="idlabel">Gaia ${gdr} source_id</p><h2 title="Row ${row.toLocaleString()}, fetched in ${dt.toFixed(0)} ms">${sid}</h2>`;
   h += `<p class="agebig">${f(I.age_p50, 1)} <span class="u">Gyr</span><span class="r">68 % from ${f(I.age_p16, 1)} to ${f(I.age_p84, 1)}</span></p>`;
-  if (okS) h += '<canvas id="thread" aria-label="Age posterior from 0 Gyr"></canvas>';
+  if (okS) h += '<canvas id="thread" role="img" aria-label="Age posterior from 0 Gyr" title="Age posterior. Dashed line: 13.8 Gyr, the age of the Universe"></canvas>';
   h += `<div class="nums"><div><p class="k">Distance</p><p class="v">${f(I.distance_p50 / 1000, 2)} kpc</p></div>
-    <div><p class="k">Extinction A0</p><p class="v">${f(I.A0_p50, 2)} mag</p></div>
+    <div><p class="k">Extinction A<sub>0</sub></p><p class="v">${f(I.A0_p50, 2)} mag</p></div>
     <div><p class="k">[Fe/H] initial</p><p class="v">${f(I.feh_init_p50, 2)}</p></div></div>`;
   h += health + links;
   h += `<div class="tabs" role="tablist">${tabs.map(([id, name]) => `<button role="tab" data-tab="${id}" aria-selected="${id === S.starTab}">${name}</button>`).join('')}</div>`;
-  h += `<div data-panel="post">${!hasS ? '<p class="empty">Summary only: this catalogue has no posterior samples.</p>'
-    : !okS ? '<p class="empty">No usable posterior samples for this star.</p>' : '<canvas id="corner"></canvas>'}</div>`;
+  h += `<div data-panel="post">${!hasS ? '<p class="panelnote">Summary only: this catalogue has no posterior samples.</p>'
+    : !okS ? '<p class="panelnote">No usable posterior samples for this star.</p>' : `<canvas id="corner"></canvas><p class="panelnote"><a href="#" id="wide">${wide ? 'Smaller corner plot' : 'Larger corner plot with [α/Fe] and EEP'}</a></p>`}</div>`;
   h += '<div data-panel="pct"><table><tr><th>Quantity</th><th>5 %</th><th>16 %</th><th>50 %</th><th>84 %</th><th>95 %</th></tr>' +
     QROWS.map(([q, lab, d]) => `<tr><td>${lab}</td>${[5, 16, 50, 84, 95].map(p => `<td>${f(I[`${q}_p${p}`], d)}</td>`).join('')}</tr>`).join('') + '</table></div>';
   const inp = (k, d) => f(I['in_' + k], d);
   const extra = (S.meta.extra || []).map(c => `<tr><td>${c}</td><td>${f(I['x_' + c], Math.abs(I['x_' + c]) >= 100 ? 0 : 3)}</td></tr>`).join('');
   h += `<div data-panel="inp"><table><tr><th colspan="2">Spectroscopic input, as given to DECIMA</th></tr>
-    <tr><td>Teff (K)</td><td>${inp('teff', 0)} ± ${inp('teff_error', 0)}</td></tr><tr><td>log g</td><td>${inp('logg', 2)} ± ${inp('logg_error', 2)}</td></tr>
+    <tr><td>T<sub>eff</sub> (K)</td><td>${inp('teff', 0)} ± ${inp('teff_error', 0)}</td></tr><tr><td>log g</td><td>${inp('logg', 2)} ± ${inp('logg_error', 2)}</td></tr>
     <tr><td>[Fe/H]</td><td>${inp('feh', 3)} ± ${inp('feh_error', 3)}</td></tr><tr><td>[α/Fe]</td><td>${inp('alpha_fe', 3)} ± ${inp('alpha_fe_error', 3)}</td></tr></table>
     <table><tr><th colspan="2">Gaia and 2MASS input</th></tr>
     <tr><td>ϖ (mas)</td><td>${inp('parallax', 3)} ± ${inp('parallax_error', 3)}</td></tr>
     <tr><td>G, BP, RP</td><td>${inp('G', 2)}, ${inp('BP', 2)}, ${inp('RP', 2)}</td></tr>
-    <tr><td>J, H, Ks</td><td>${inp('J', 2)}, ${inp('H', 2)}, ${inp('Ks', 2)}</td></tr>
+    <tr><td>J, H, K<sub>s</sub></td><td>${inp('J', 2)}, ${inp('H', 2)}, ${inp('Ks', 2)}</td></tr>
     <tr><td>RA, Dec</td><td>${inp('ra', 5)}, ${inp('dec', 5)}</td></tr></table>
     ${extra ? `<table><tr><th colspan="2">Other catalogue columns</th></tr>${extra}</table>` : ''}</div>`;
   if (hasKin) h += '<div data-panel="kin"><div id="kin"></div></div>';
@@ -648,10 +658,10 @@ async function selectRow(row) {
     const cv = $('corner'); if (!cv || cv.closest('[hidden]')) return;
     const dist = s.log_distance.map(x => 10 ** x);
     const P = (q) => [16, 50, 84].map(p => I[`${q}_p${p}`]);  // DECIMA's exact percentiles (full precision)
-    const age = $('ageaxis').value === 'log' ? { label: 'log age / yr', data: s.log_age, pct: P('log_age') }
-      : { label: 'age / Gyr', data: s.log_age.map(x => 10 ** (x - 9)), pct: P('age') };
-    const fe = { label: '[Fe/H] init', data: s.feh_init, pct: P('feh_init') }, d = { label: 'distance / pc', data: dist, pct: P('distance') };
-    const a0 = { label: 'A0 / mag', data: s.A0, pct: P('A0') };
+    const age = $('ageaxis').value === 'log' ? { label: 'log age (yr)', data: s.log_age, pct: P('log_age') }
+      : { label: 'age (Gyr)', data: s.log_age.map(x => 10 ** (x - 9)), pct: P('age') };
+    const fe = { label: '[Fe/H] init', data: s.feh_init, pct: P('feh_init') }, d = { label: 'distance (pc)', data: dist, pct: P('distance') };
+    const a0 = { label: 'A₀ (mag)', data: s.A0, pct: P('A0') };
     // the side panel has room for 4 quantities; the larger corner plot adds [α/Fe] and EEP
     const cols = $('layout').classList.contains('wide')
       ? [fe, { label: '[α/Fe] init', data: s.alpha_fe_init, pct: P('alpha_fe_init') }, age, { label: 'EEP', data: s.eep, pct: P('eep') }, d, a0]
@@ -698,8 +708,8 @@ async function fillKinematics(row) {
   const src = { 1: 'APOGEE', 2: 'Gaia DR3', 3: 'Gaia DR4', 4: 'GALAH', 5: 'LAMOST' }[v.rv_src] || 'none';
   const k = S.meta.kinematics || {};
   $('kin').innerHTML = `<table><tr><th colspan="2">Galactocentric kinematics (RV: ${src}${Number.isFinite(v.rv_scatter) ? `, visit scatter ${v.rv_scatter.toFixed(2)} km/s` : ''})</th></tr>` +
-    q.map(c => `<tr><td>${label(c)}</td><td>${Number.isFinite(v[c]) ? `${v[c].toFixed(['E', 'Lz', 'JR', 'Jz'].includes(c) ? 0 : c === 'R' ? 2 : 1)}${Number.isFinite(v[c + '_err']) ? ` ± ${v[c + '_err'].toPrecision(2)}` : ''}` : '—'}</td></tr>`).join('') +
-    `<tr><td colspan="2" style="text-align:left;color:var(--muted);font-family:var(--font-sans)">${k.potential || ''}; R0 = ${k.R0_kpc} kpc; v_φ, L_z > 0 prograde${k.n_mc === 0 ? '; central values (median distance), no uncertainties' : ''}</td></tr></table>`;
+    q.map(c => `<tr><td>${subHTML(label(c))}</td><td>${Number.isFinite(v[c]) ? `${minus(v[c].toFixed(['E', 'Lz', 'JR', 'Jz'].includes(c) ? 0 : c === 'R' ? 2 : 1))}${Number.isFinite(v[c + '_err']) ? ` ± ${v[c + '_err'].toPrecision(2)}` : ''}` : '–'}</td></tr>`).join('') +
+    `<tr><td colspan="2" class="tnote">${k.potential || ''}; R<sub>0</sub> = ${k.R0_kpc} kpc; v<sub>φ</sub>, L<sub>z</sub> &gt; 0 prograde${k.n_mc === 0 ? '; central values (median distance), no uncertainties' : ''}</td></tr></table>`;
 }
 
 // ---------- orbit visualiser ----------
@@ -707,11 +717,11 @@ S.orbitT = 3; S.orbitDraws = true;
 async function orbitPanel(row, rec) {
   const box = $('orbit'); if (!box) return;
   const kin = S.meta.kinematics;
-  box.innerHTML = `<div class="orbit-head"><b>Orbit</b> <span class="muted">axisymmetric ${kin.potential.split(',')[0]} potential (no bar or spirals), integrated forward</span>
-    <label>time <select id="orbT">${[1, 3, 10].map(t => `<option value="${t}"${t === S.orbitT ? ' selected' : ''}>${t} Gyr</option>`).join('')}</select></label>
+  box.innerHTML = `<p class="panelnote">Integrated forward in the axisymmetric ${kin.potential.split(',')[0]} potential, without bar or spirals</p>
+    <div class="orbit-head"><label>Time <select id="orbT">${[1, 3, 10].map(t => `<option value="${t}"${t === S.orbitT ? ' selected' : ''}>${t} Gyr</option>`).join('')}</select></label>
     <label><input type="checkbox" id="orbD"${S.orbitDraws ? ' checked' : ''}> 20 posterior draws</label>
-    <button id="orbP">❚❚</button></div>
-    <div class="orbit-plots"><canvas id="orbXY"></canvas><canvas id="orbRz"></canvas></div><div id="orbStats" class="orbit-stats">integrating…</div>`;
+    <button id="orbP" aria-label="Pause">${icon('pause')}</button></div>
+    <div class="orbit-plots"><canvas id="orbXY"></canvas><canvas id="orbRz"></canvas></div><div id="orbStats" class="orbit-stats"><p class="panelnote">Integrating…</p></div>`;
   $('orbT').onchange = () => { S.orbitT = +$('orbT').value; orbitPanel(row, rec); };
   $('orbD').onchange = () => { S.orbitDraws = $('orbD').checked; orbitPanel(row, rec); };
   const obs = await catValues(row, ['pmra', 'pmdec', 'pmra_error', 'pmdec_error', 'pmra_pmdec_corr', 'rv', 'rv_error']);
@@ -738,9 +748,9 @@ async function orbitPanel(row, rec) {
   // latter at the edge); without: the median-observables orbit alone
   const all = ds.length ? [st, ...ds] : [st];
   const q = (name, p) => { const v = all.map(x => x[name]).sort((a, b) => a - b); return v[Math.min(v.length - 1, Math.max(0, Math.round(p * (v.length - 1))))]; };
-  const fmt = (name, d, unit = '') => ds.length ? `${q(name, 0.5).toFixed(d)}<span class="muted"> (${q(name, 0.16).toFixed(d)}–${q(name, 0.84).toFixed(d)})</span>${unit}` : `${st[name].toFixed(d)}${unit}`;
-  $('orbStats').innerHTML = `r<sub>peri</sub> ${fmt('peri', 2, ' kpc')}, r<sub>apo</sub> ${fmt('apo', 2, ' kpc')}, z<sub>max</sub> ${fmt('zmax', 2, ' kpc')}, e ${fmt('ecc', 2)}
-    <br><span class="muted">${ds.length ? 'Median (16–84 %) over 21 orbits. Thick line: orbit at the median observables. ' : ''}|ΔE/E| ${Math.abs(main.dE).toExponential(0)}, ${ms.toFixed(0)} ms.</span>`;
+  const cell = (k, name, unit = '') => `<div><p class="k">${k}</p><p class="v">${(ds.length ? q(name, 0.5) : st[name]).toFixed(2)}${unit}</p>${ds.length ? `<p class="q">${q(name, 0.16).toFixed(2)}–${q(name, 0.84).toFixed(2)}</p>` : ''}</div>`;
+  $('orbStats').innerHTML = `<div class="nums">${cell('Pericentre', 'peri', ' kpc')}${cell('Apocentre', 'apo', ' kpc')}${cell('z<sub>max</sub>', 'zmax', ' kpc')}${cell('Eccentricity', 'ecc')}</div>
+    <p class="panelnote" title="|ΔE/E| ${Math.abs(main.dE).toExponential(0)}, integrated in ${ms.toFixed(0)} ms">${ds.length ? 'Median and 16–84 % over 21 orbits. Thick line: orbit at the median observables.' : 'Orbit at the median observables'}</p>`;
   drawOrbits(main, draws, st);
 }
 
@@ -785,16 +795,16 @@ function drawOrbits(main, draws, st) {
     // frame, ticks, labels
     g.strokeStyle = rule; g.strokeRect(l + 0.5, t + 0.5, W - l - r - 1, H - t - b - 1);
     g.fillStyle = muted; g.font = `10px ${mono}`; g.textAlign = 'center'; g.textBaseline = 'top';
-    for (const q of niceTicks(...v.xr, 5)) { g.fillText(q, v.X(q), H - b + 4); }
+    for (const q of niceTicks(...v.xr, 5)) { g.fillText(minus(q), v.X(q), H - b + 4); }
     g.textAlign = 'right'; g.textBaseline = 'middle';
-    for (const q of niceTicks(...v.yr, 5)) { g.fillText(q, l - 4, v.Y(q)); }
+    for (const q of niceTicks(...v.yr, 5)) { g.fillText(minus(q), l - 5, v.Y(q)); }
     g.fillStyle = ink; g.font = `11px ${css('--font-sans')}`; g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.fillText(v.xl, (l + W - r) / 2, H - 3);
     g.save(); g.translate(10, (t + H - b) / 2); g.rotate(-Math.PI / 2); g.fillText(v.yl, 0, 0); g.restore();
     v.bg = g.getImageData(0, 0, v.cv.width, v.cv.height);
   }
   // animate a dot along the median orbit (about 12 s per pass)
-  let i = 0, playing = true, last = performance.now();
-  $('orbP').onclick = () => { playing = !playing; $('orbP').textContent = playing ? '❚❚' : '▶'; };
+  let i = 0, playing = !matchMedia('(prefers-reduced-motion: reduce)').matches, last = performance.now();
+  $('orbP').onclick = () => { playing = !playing; $('orbP').innerHTML = icon(playing ? 'pause' : 'play'); $('orbP').setAttribute('aria-label', playing ? 'Pause' : 'Play'); };
   const frame = (now) => {
     if (!views[0].cv.isConnected) return;
     if (playing) { i = (i + Math.max(1, Math.round((now - last) / 12000 * main.n))) % main.n; }
@@ -806,6 +816,16 @@ function drawOrbits(main, draws, st) {
     requestAnimationFrame(frame);
   };
   requestAnimationFrame(frame);
+}
+
+function drawEmptyAxis() {  // the age axis of the star panel, before a star is on it
+  const el = $('emptyaxis'); if (!el) return;
+  const W = el.clientWidth; let s = `<line x1="0" x2="${W}" y1="8" y2="8" stroke="#c4c4ca"/>`;
+  for (let t = 0; t <= 14; t += 2) {
+    const x = Math.min(W - 0.5, Math.max(0.5, t / 14 * W));
+    s += `<line x1="${x}" x2="${x}" y1="14" y2="18" stroke="#c4c4ca"/><text x="${x}" y="32" text-anchor="${t === 0 ? 'start' : t === 14 ? 'end' : 'middle'}">${t === 14 ? '14 Gyr' : t}</text>`;
+  }
+  el.innerHTML = s;
 }
 
 // ---------- boot ----------
@@ -823,6 +843,7 @@ async function main() {
   $('dataset').onchange = () => {  // reload on the new dataset, keeping the selected star (#source_id) and other params
     const q = new URLSearchParams(location.search); q.set('ds', $('dataset').value); location.search = q.toString();
   };
+  drawEmptyAxis();
   S.meta = await loadMeta(BASE); S.Ntot = S.meta.N;
   S.N = Math.min(S.Ntot, Math.max(1, parseInt(PARAMS.get('n')) || LOAD_STEPS[0]));
   $('subtitle').textContent = `${S.meta.description}. ${S.Ntot.toLocaleString()} stars, ` +
@@ -832,7 +853,7 @@ async function main() {
     ` Galactocentric frame R0 = ${S.meta.galcen.R0_kpc} kpc. Explorer (with its population-age panel, kinematics and orbits) adapted from code by Jason L. Sanders.`;
   $('sid').placeholder = `Gaia ${S.meta.gaia || 'DR3'} source_id`;
   moreButton();
-  for (const k of S.meta.cat) { if (NOT_COLOUR.has(k)) continue; const o = document.createElement('option'); o.value = k; o.textContent = label(k); $('colorby').appendChild(o); }
+  for (const k of S.meta.cat) { if (NOT_COLOUR.has(k)) continue; const o = document.createElement('option'); o.value = k; o.textContent = plain(label(k)); $('colorby').appendChild(o); }
   $('colorby').value = 'age';
   const lb = $('lbar').getContext('2d'); for (let i = 0; i < 140; i++) { const k = Math.round(i / 139 * 255); lb.fillStyle = `rgb(${CMAP[3 * k]},${CMAP[3 * k + 1]},${CMAP[3 * k + 2]})`; lb.fillRect(i, 0, 1, 10); }
   setStatus('loading catalogue…');
@@ -869,7 +890,7 @@ async function main() {
 main().catch(e => { setStatus('error: ' + e.message); console.error(e); });
 window.__S = S; window.__selectRow = selectRow; window.__findSourceId = findSourceId; window.__addFilter = addFilter; window.__update = update;
 window.__screenPos = (vi, row) => {  // page coordinates of a star in 2-D view vi (tests)
-  const v = S.views[vi], r = v.el.getBoundingClientRect(), W = v.el.clientWidth, H = v.el.clientHeight, L = 44, T = 24, w = W - 8 - L, h = H - 32 - T;
+  const v = S.views[vi], r = v.el.getBoundingClientRect(), W = v.el.clientWidth, H = v.el.clientHeight, L = PAD.l, T = PAD.t, w = W - PAD.r - L, h = H - PAD.b - T;
   const [zx, zy] = Array.isArray(v.vs.zoom) ? v.vs.zoom : [v.vs.zoom, v.vs.zoom], [tx, ty] = v.vs.target;
   const u = (S.col[v.x][row] - v.xr[0]) / (v.xr[1] - v.xr[0]), q = (S.col[v.y][row] - v.yr[0]) / (v.yr[1] - v.yr[0]);
   return [r.left + L + w / 2 + (u - tx) * 2 ** zx, r.top + T + h / 2 - (q - ty) * 2 ** zy];
