@@ -83,3 +83,24 @@ def test_version_and_help_explain_the_two_files():
     assert decima("--version").stdout.startswith("decima ")
     h = decima("run", "--help").stdout
     assert "columns file" in h and "settings file" in h
+
+
+def test_cli_asymmetric_columns_and_check(tmp_path):
+    t = Table.read(STARS)
+    t["E_TEFF_LO"], t["E_TEFF_HI"] = t["E_TEFF"] * 0.8, t["E_TEFF"] * 1.4
+    t["E_FEH_LO"], t["E_FEH_HI"] = t["E_FEH"] * 0.9, t["E_FEH"] * 1.3
+    t["E_LOGG_LO"], t["E_LOGG_HI"] = t["E_LOGG"] * 0.7, t["E_LOGG"] * 1.5
+    t.remove_columns(["E_TEFF", "E_FEH", "E_LOGG"])
+    src = tmp_path / "asym.ecsv"
+    t.write(src)
+
+    cols_path = tmp_path / "cols.json"
+    r = decima("columns", src, "-o", cols_path)
+    assert r.returncode == 0, r.stderr
+    cols = json.loads(cols_path.read_text())
+    assert cols["teff_error"] == ["E_TEFF_LO", "E_TEFF_HI"]
+    assert cols["feh_error"] == ["E_FEH_LO", "E_FEH_HI"]
+    assert cols["logg_error"] == ["E_LOGG_LO", "E_LOGG_HI"]
+
+    r = decima("check", src, "--columns", cols_path)
+    assert r.returncode == 0 and "Result: OK" in r.stdout and "5 of 5 stars can be run" in r.stdout

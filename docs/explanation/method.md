@@ -63,7 +63,7 @@ All three were trained with `sbi` on 70,000 noise-free simulations drawn uniform
 ## Stage 1: spectroscopic posterior
 
 Measurement noise is handled at inference time, not in the networks:
-1. For each star, DECIMA draws `n_latent_x` noise-free versions of the observables around the measured ones, and weights each by q(s).
+1. For each star, DECIMA draws `n_latent_x` noise-free versions of the observables around the measured ones, and weights each by q(s). Symmetric uncertainties use a Normal distribution; asymmetric lower/upper (16th/84th percentile) offsets on `teff`, `feh`, `alpha_fe` (and optional `log g` in stage 2) use a quantile-matched (equal-weight) split normal.
 2. For each of these, it draws `n_theta` values of θ from a defensive mixture: a fraction `mixture_alpha` (0.1) from the luminosity-informed q(θ | s, M_pseudo,K), the rest from q(θ | s).
 
 The mixture concentrates draws where the parallax will put the star, while still covering the tails of the posterior.

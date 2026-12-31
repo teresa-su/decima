@@ -18,9 +18,9 @@ Names are case-sensitive: `Ks`, not `ks`. Use NaN (or a masked value) for anythi
 | `parallax` | mas | Gaia parallax (zero-point corrected, or see `parallax_zero_point`). |
 | `parallax_error` | mas | Uncertainty on parallax. |
 | `teff` | K | Spectroscopic effective temperature. |
-| `teff_error` | K | Uncertainty on T_eff. Used as given (no floor). |
+| `teff_error` | K | Uncertainty on T_eff. Used as given (no floor). Also accepts a [lo, hi] pair of positive 16th/84th offsets (or canonical `teff_error_lo`, `teff_error_hi` columns). |
 | `feh` | dex | Spectroscopic surface [Fe/H]. |
-| `feh_error` | dex | Uncertainty on [Fe/H]. Used as given (no floor). |
+| `feh_error` | dex | Uncertainty on [Fe/H]. Used as given (no floor). Also accepts a [lo, hi] pair of positive 16th/84th offsets (or canonical `feh_error_lo`, `feh_error_hi` columns). |
 | `Ks` | mag | 2MASS Ks apparent magnitude (required: it gives the pseudo-magnitude). |
 | `Ks_error` | mag | Uncertainty on 2MASS Ks, floored at `twomass_err_floor`; a magnitude without one gets `missing_err`. |
 
@@ -40,9 +40,9 @@ Names are case-sensitive: `Ks`, not `ks`. Use NaN (or a masked value) for anythi
 |---|---|---|
 | `id` |  | Star identifier. Without it the summary's `id` is the 0-based row of the input table. |
 | `alpha_fe` | dex | Spectroscopic [alpha/Fe]. Missing values are filled with `alpha_fe_fill` (default 0) +- `alpha_fe_err_fill` (default 0.2). |
-| `alpha_fe_error` | dex | Uncertainty on [alpha/Fe]. Used as given (no floor). |
+| `alpha_fe_error` | dex | Uncertainty on [alpha/Fe]. Used as given (no floor). Also accepts a [lo, hi] pair of positive 16th/84th offsets (or canonical `alpha_fe_error_lo`, `alpha_fe_error_hi` columns). |
 | `logg` | dex | Spectroscopic log g (cgs). Used for the pseudo-magnitude inflation, and in stage 2 only with `use_logg`. |
-| `logg_error` | dex | Uncertainty on log g. |
+| `logg_error` | dex | Uncertainty on log g. Also accepts a [lo, hi] pair of positive 16th/84th offsets (or canonical `logg_error_lo`, `logg_error_hi` columns). |
 | `G` | mag | Gaia G apparent magnitude. NaN or masked: the band is skipped for that star. |
 | `BP` | mag | Gaia BP apparent magnitude. NaN or masked: the band is skipped for that star. |
 | `RP` | mag | Gaia RP apparent magnitude. NaN or masked: the band is skipped for that star. |
@@ -64,6 +64,26 @@ Names are case-sensitive: `Ks`, not `ks`. Use NaN (or a masked value) for anythi
 | `astrometric_params_solved` |  | Gaia archive column (31 = 5-parameter, 95 = 6-parameter solution); only for `parallax_zero_point`. |
 
 <!-- END GENERATED: inputs -->
+
+## Asymmetric uncertainties
+
+For the four spectroscopic parameters (`teff`, `feh`, `alpha_fe`, `logg`), catalogs that report posterior medians with 16th/84th percentile uncertainties can pass a 2-element `[lo, hi]` list of column names on the existing `*_error` key in the columns file:
+
+```json
+{
+  "teff": "TEFF",
+  "teff_error": ["E_TEFF_LO", "E_TEFF_HI"],
+  "feh": "FEH",
+  "feh_error": ["E_FEH_LO", "E_FEH_HI"],
+  "logg": "LOGG",
+  "logg_error": ["E_LOGG_LO", "E_LOGG_HI"]
+}
+```
+
+- **Positive offsets:** `lo` and `hi` must be positive offsets ($\sigma_- = p_{50} - p_{16} \ge 0$, $\sigma_+ = p_{84} - p_{50} \ge 0$), not negative lower errors and not absolute 16th/84th percentile bounds. `decima check` warns if values look negative or like absolute bounds.
+- **Canonical column names:** without a columns file, tables may also supply `teff_error_lo`/`teff_error_hi`, `feh_error_lo`/`feh_error_hi`, `alpha_fe_error_lo`/`alpha_fe_error_hi`, or `logg_error_lo`/`logg_error_hi` directly.
+- **Mix and match:** each spectroscopic parameter can independently be symmetric (single column) or asymmetric (`[lo, hi]`). `decima columns` automatically pairs unambiguous lo/hi error columns.
+- **Distribution:** DECIMA models asymmetric uncertainties with a quantile-matched (equal-weight) split normal in both stage 1 (latent sampling, using the exact quantile transform for $\log_{10} T_{\mathrm{eff}}$) and stage 2 (the optional `log g` likelihood).
 
 ## Missing values and rejected stars
 

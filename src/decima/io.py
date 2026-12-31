@@ -30,6 +30,8 @@ from decima.pipeline import Config, StarInputs
 
 REQUIRED = ("Ks", "feh", "feh_error", "teff", "teff_error", "parallax", "parallax_error")
 COLUMNS = ("id", "ra", "dec", "parallax", "parallax_error", "teff", "teff_error", "feh", "feh_error", "alpha_fe", "alpha_fe_error", "logg", "logg_error", "L", "alpha", "beta", *BANDS, *(f"{b}_error" for b in BANDS), "nu_eff_used_in_astrometry", "pseudocolour", "ecl_lat", "astrometric_params_solved")
+ASYM_PARAMS = ("teff", "feh", "alpha_fe", "logg")
+ASYM_ERROR_COLS = tuple(f"{k}_error" for k in ASYM_PARAMS)
 ASTROMETRY = ("nu_eff_used_in_astrometry", "pseudocolour", "ecl_lat", "astrometric_params_solved")
 _GAIA = ("G", "BP", "RP")
 
@@ -59,7 +61,10 @@ def _build_column_info():
     for k, nice in (("parallax", "parallax"), ("teff", "T_eff"), ("feh", "[Fe/H]"), ("alpha_fe", "[alpha/Fe]"), ("logg", "log g")):
         group, unit, desc, aliases = base[k]
         info[k] = ColumnInfo(group, unit, desc, aliases)
-        info[f"{k}_error"] = ColumnInfo(group, unit, f"Uncertainty on {nice}." + (" Used as given (no floor)." if k in ("teff", "feh", "alpha_fe") else ""))
+        extra = " Used as given (no floor)." if k in ("teff", "feh", "alpha_fe") else ""
+        if k in ASYM_PARAMS:
+            extra += f" Also accepts a [lo, hi] pair of positive 16th/84th offsets (or canonical `{k}_error_lo`, `{k}_error_hi` columns)."
+        info[f"{k}_error"] = ColumnInfo(group, unit, f"Uncertainty on {nice}.{extra}")
     info["L"] = ColumnInfo("position", "pc", "Per-star Bailer-Jones+21 prior length scale; with `alpha` and `beta` it replaces the lookup from ra, dec.")
     info["alpha"] = ColumnInfo("position", "", "Per-star Bailer-Jones+21 prior shape parameter (with `L`, `beta`).")
     info["beta"] = ColumnInfo("position", "", "Per-star Bailer-Jones+21 prior shape parameter (with `L`, `alpha`).")
@@ -105,18 +110,88 @@ def _load(source) -> Table:
     return Table.read(source)
 
 
+def _has_asym(tab: Table, err_col: str) -> bool:
+    return f"{err_col}_lo" in tab.colnames and f"{err_col}_hi" in tab.colnames
+
+
+def _asym_key_hint(k: str) -> str:
+    for c in ASYM_ERROR_COLS:
+        if k in (f"{c}_lo", f"{c}_hi"):
+            return f" ({k!r}: use {c!r}: ['lo_col', 'hi_col'] for asymmetric uncertainties)"
+    return ""
+
+
+def _validate_asym_canonical(colnames, skip=()):
+    """Errors for malformed canonical *_error_lo / *_error_hi columns (half-pairs or sym+asym conflicts)."""
+    errs = []
+    for c in ASYM_ERROR_COLS:
+        if c in skip:
+            continue
+        has_sym = c in colnames
+        has_lo, has_hi = f"{c}_lo" in colnames, f"{c}_hi" in colnames
+        if has_sym and (has_lo or has_hi):
+            errs.append(f"table has both symmetric {c!r} and asymmetric {c}_lo/{c}_hi; map {c!r} explicitly in columns")
+        elif has_lo != has_hi:
+            present, missing_col = (f"{c}_lo", f"{c}_hi") if has_lo else (f"{c}_hi", f"{c}_lo")
+            errs.append(f"table has {present!r} without {missing_col!r}")
+    return errs
+
+
 def read_table(source, columns: dict = None) -> Table:
-    """The canonical columns (`COLUMNS`) of `source` (path, Table or DataFrame), renamed from `columns` (canonical -> yours)."""
+    """The canonical columns (`COLUMNS`) of `source` (path, Table or DataFrame), renamed from `columns` (canonical -> yours).
+
+    For `teff_error`, `feh_error`, `alpha_fe_error` and `logg_error`, `columns` may map to a 2-element list
+    `[lo_col, hi_col]` of positive 16th/84th uncertainty offsets (stored as `<col>_lo` and `<col>_hi` in the returned
+    table); tables without a columns file may also supply canonical `*_error_lo` and `*_error_hi` columns directly.
+    """
     t = _load(source)
     columns = columns or {}
     unknown = set(columns) - set(COLUMNS)
     if unknown:
-        hint = "".join(f" ({k!r}: did you mean {m!r}?)" for k in sorted(unknown) if (m := _close(k, COLUMNS)))
+        hint = "".join(
+            _asym_key_hint(k) or (f" ({k!r}: did you mean {m!r}?)" if (m := _close(k, COLUMNS)) else "")
+            for k in sorted(unknown)
+        )
         raise ValueError(f"unknown canonical column(s) {sorted(unknown)}{hint}; the columns file maps DECIMA's names to yours, {{\"teff\": \"YOUR_TEFF\"}}. DECIMA's names: {COLUMNS}")
-    absent = {k: v for k, v in columns.items() if v not in t.colnames}
+    absent = []
+    for k, v in columns.items():
+        if isinstance(v, (list, tuple)):
+            if k not in ASYM_ERROR_COLS:
+                raise ValueError(f"{k!r} does not support [lo, hi] asymmetric uncertainties (only {ASYM_ERROR_COLS} do)")
+            if len(v) != 2 or not all(isinstance(x, str) for x in v):
+                raise ValueError(f"{k!r} asymmetric mapping must be a 2-element list [lo_col, hi_col], got {v!r}")
+            for side, col in zip(("lo", "hi"), v):
+                if col not in t.colnames:
+                    absent.append((f"{k}[{side}]", col))
+        elif isinstance(v, str):
+            if v not in t.colnames:
+                absent.append((k, v))
+        else:
+            raise ValueError(f"mapping for {k!r} must be a column name string"
+                             + (" or [lo_col, hi_col]" if k in ASYM_ERROR_COLS else "") + f", got {v!r}")
     if absent:
-        raise ValueError("column(s) not in the table: " + "; ".join(f"{k} -> {v!r}" + (f" (did you mean {m!r}?)" if (m := _close(v, t.colnames)) else "") for k, v in absent.items()))
-    return Table({c: t[columns.get(c, c)] for c in COLUMNS if columns.get(c, c) in t.colnames})
+        raise ValueError("column(s) not in the table: " + "; ".join(f"{k} -> {v!r}" + (f" (did you mean {m!r}?)" if (m := _close(v, t.colnames)) else "") for k, v in absent))
+    if errs := _validate_asym_canonical(t.colnames, skip=columns):
+        raise ValueError("; ".join(errs))
+
+    data = {}
+    for c in COLUMNS:
+        if c in columns:
+            v = columns[c]
+            if isinstance(v, (list, tuple)):
+                data[f"{c}_lo"] = t[v[0]]
+                data[f"{c}_hi"] = t[v[1]]
+            else:
+                data[c] = t[v]
+        elif c in ASYM_ERROR_COLS:
+            if f"{c}_lo" in t.colnames and f"{c}_hi" in t.colnames:
+                data[f"{c}_lo"] = t[f"{c}_lo"]
+                data[f"{c}_hi"] = t[f"{c}_hi"]
+            elif c in t.colnames:
+                data[c] = t[c]
+        elif c in t.colnames:
+            data[c] = t[c]
+    return Table(data)
 
 
 def _f(tab, name):
@@ -153,7 +228,10 @@ def parallax_zero_point(g, nu_eff, pseudocolour, ecl_lat, params_solved):
 
 def build_inputs(tab: Table, cfg: Config):
     """(StarInputs for the stars that can be run, Table of the rest: row, id, reason). `tab` has canonical names."""
-    missing = [k for k in REQUIRED + ("Ks_error",) if k not in tab.colnames]
+    if errs := _validate_asym_canonical(tab.colnames):
+        raise ValueError("; ".join(errs))
+    missing = [k for k in REQUIRED + ("Ks_error",)
+               if k not in tab.colnames and not (k in ASYM_ERROR_COLS and _has_asym(tab, k))]
     if missing:
         raise ValueError(f"required column(s) {missing} missing (a columns file maps DECIMA's names to yours: see `decima columns`)")
     if not ({"ra", "dec"} <= set(tab.colnames) or {"L", "alpha", "beta"} <= set(tab.colnames)):
@@ -161,8 +239,15 @@ def build_inputs(tab: Table, cfg: Config):
 
     reason = np.full(len(tab), "", dtype=object)
     for k in REQUIRED:
-        reason[(reason == "") & ~np.isfinite(_f(tab, k))] = f"no {k}"
+        if k in ASYM_ERROR_COLS and _has_asym(tab, k):
+            bad = ~np.isfinite(_f(tab, f"{k}_lo")) | ~np.isfinite(_f(tab, f"{k}_hi"))
+        else:
+            bad = ~np.isfinite(_f(tab, k))
+        reason[(reason == "") & bad] = f"no {k}"
     reason[(reason == "") & ~(_f(tab, "parallax_error") > 0)] = "parallax_error <= 0"
+    if _has_asym(tab, "teff_error"):
+        reason[(reason == "") & ~(_f(tab, "teff") - _f(tab, "teff_error_lo") > 0)] = "teff - teff_error_lo <= 0"
+        reason[(reason == "") & ~(_f(tab, "teff") + _f(tab, "teff_error_hi") > 0)] = "teff + teff_error_hi <= 0"
     has_pos = (np.isfinite(_f(tab, "ra")) & np.isfinite(_f(tab, "dec"))) | (np.isfinite(_f(tab, "L")) & np.isfinite(_f(tab, "alpha")) & np.isfinite(_f(tab, "beta")))
     reason[(reason == "") & ~has_pos] = "no ra, dec (or L, alpha, beta)"
     ok = reason == ""
@@ -181,7 +266,11 @@ def build_inputs(tab: Table, cfg: Config):
 
     teff = c("teff")
     log_teff = np.log10(teff)
-    log_teff_err = c("teff_error") / (teff * np.log(10))
+    if _has_asym(stars, "teff_error"):
+        log_teff_err_lo = log_teff - np.log10(teff - c("teff_error_lo"))
+        log_teff_err_hi = np.log10(teff + c("teff_error_hi")) - log_teff
+    else:
+        log_teff_err_lo = log_teff_err_hi = c("teff_error") / (teff * np.log(10))
 
     # prepare pseudo absolute magnitude M_pseudo,K = parallax * 10^(0.2 Ks - 2) = 10^(-0.2 M_K) [parallax in mas], with its error from the parallax and Ks
     parallax, par_err = c("parallax"), c("parallax_error")
@@ -204,12 +293,31 @@ def build_inputs(tab: Table, cfg: Config):
         pseudo_mag_err = inflate_pseudo_mag_err(pseudo_mag, pseudo_mag_err, a_k)
         pseudo_mag_inflated = np.isfinite(a_k)
 
-    no_alpha = ~np.isfinite(c("alpha_fe")) | ~np.isfinite(c("alpha_fe_error"))
-    alpha_fe = np.where(no_alpha, cfg.alpha_fe_fill, c("alpha_fe"))
-    alpha_fe_err = np.where(no_alpha, cfg.alpha_fe_err_fill, c("alpha_fe_error"))
+    if _has_asym(stars, "feh_error"):
+        feh_err_lo, feh_err_hi = c("feh_error_lo"), c("feh_error_hi")
+    else:
+        feh_err_lo = feh_err_hi = c("feh_error")
 
+    if _has_asym(stars, "alpha_fe_error"):
+        a_lo, a_hi = c("alpha_fe_error_lo"), c("alpha_fe_error_hi")
+        no_alpha = ~np.isfinite(c("alpha_fe")) | ~np.isfinite(a_lo) | ~np.isfinite(a_hi)
+        alpha_fe = np.where(no_alpha, cfg.alpha_fe_fill, c("alpha_fe"))
+        alpha_fe_err_lo = np.where(no_alpha, cfg.alpha_fe_err_fill, a_lo)
+        alpha_fe_err_hi = np.where(no_alpha, cfg.alpha_fe_err_fill, a_hi)
+    else:
+        no_alpha = ~np.isfinite(c("alpha_fe")) | ~np.isfinite(c("alpha_fe_error"))
+        alpha_fe = np.where(no_alpha, cfg.alpha_fe_fill, c("alpha_fe"))
+        alpha_fe_err_lo = alpha_fe_err_hi = np.where(no_alpha, cfg.alpha_fe_err_fill, c("alpha_fe_error"))
+
+    has_asym_x = any(_has_asym(stars, k) for k in ("teff_error", "feh_error", "alpha_fe_error"))
     x_obs = np.stack([c("feh"), alpha_fe, log_teff, pseudo_mag], axis=1)
-    x_obs_err = np.stack([c("feh_error"), alpha_fe_err, log_teff_err, pseudo_mag_err], axis=1)
+    x_obs_err = np.stack([feh_err_lo, alpha_fe_err_lo, log_teff_err_lo, pseudo_mag_err], axis=1)
+    x_obs_err_hi = _t(np.stack([feh_err_hi, alpha_fe_err_hi, log_teff_err_hi, pseudo_mag_err], axis=1)) if has_asym_x else None
+
+    if _has_asym(stars, "logg_error"):
+        log_g_err, log_g_err_hi = _t(c("logg_error_lo")), _t(c("logg_error_hi"))
+    else:
+        log_g_err, log_g_err_hi = _t(c("logg_error")), None
 
     m_obs = np.stack([c(b) for b in cfg.bands], axis=1)
     m_stds = np.stack([err(b) for b in cfg.bands], axis=1)
@@ -223,10 +331,10 @@ def build_inputs(tab: Table, cfg: Config):
 
     inputs = StarInputs(
         ids=np.asarray(stars["id"]) if "id" in stars.colnames else rows,
-        x_obs=_t(x_obs), x_obs_err=_t(x_obs_err),
+        x_obs=_t(x_obs), x_obs_err=_t(x_obs_err), x_obs_err_hi=x_obs_err_hi,
         m_obs=_t(m_obs), m_stds=_t(m_stds), err_missing=torch.tensor(err_missing),
         par_obs=_t(parallax), par_error=_t(par_err),
-        log_g=_t(c("logg")), log_g_err=_t(c("logg_error")),
+        log_g=_t(c("logg")), log_g_err=log_g_err, log_g_err_hi=log_g_err_hi,
         L=L, alpha=alpha, beta=beta, pseudo_mag_inflated=torch.tensor(pseudo_mag_inflated),
         zero_point_applied=torch.tensor(zero_point_applied),
     )
@@ -239,6 +347,7 @@ def build_inputs(tab: Table, cfg: Config):
 
 _ERR_PREFIXES = ("e", "err", "error", "sig", "sigma", "unc")
 _ERR_SUFFIXES = ("err", "error", "e", "sig", "sigma", "unc", "msigcom") # msigcom: 2MASS
+_ASYM_PAIRS = (("lo", "hi"), ("low", "high"), ("lower", "upper"), ("minus", "plus"), ("neg", "pos"), ("m", "p"), ("l", "u"))
 
 
 def _aliases(canonical) -> set:
@@ -253,13 +362,37 @@ def _aliases(canonical) -> set:
     return {_norm(canonical), *COLUMN_INFO[canonical].aliases}
 
 
+def _asym_alias_pairs(canonical: str) -> list[tuple[str, str]]:
+    """Normalised (lo, hi) error-column alias pairs for an asymmetric-capable spectroscopic error column."""
+    value = canonical[: -len("_error")]
+    bases = {_norm(value), *COLUMN_INFO[value].aliases}
+    err_aliases = _aliases(canonical)
+    err_suffixes = tuple(x for x in _ERR_SUFFIXES if x != "msigcom")
+    pairs = set()
+    for lo, hi in _ASYM_PAIRS:
+        for e in err_aliases:
+            pairs.add((e + lo, e + hi))
+        for b in bases:
+            for x in err_suffixes:
+                pairs.add((b + lo + x, b + hi + x))
+            for p in _ERR_PREFIXES:
+                pairs.add((p + lo + b, p + hi + b))
+    return sorted(pairs)
+
+
+def _cols_of(v):
+    return v if isinstance(v, (list, tuple)) else [v]
+
+
 class ColumnSuggestion(dict):
-    """canonical name -> the table's column, for the columns that need renaming; this is the content of a columns file (`json.dump` it).
+    """canonical name -> the table's column (or [lo, hi] pair for asymmetric spectroscopic errors), for the columns
+    that need renaming; this is the content of a columns file (`json.dump` it).
 
     Also: `.exact` (columns that already carry a canonical name), `.ambiguous` (canonical -> several candidate columns, nothing
     guessed), `.missing` (required columns that were not found) and `.unused` (table columns that were not matched).
     """
     exact: list
+    exact_asym: dict
     ambiguous: dict
     missing: list
     unused: list
@@ -269,7 +402,11 @@ class ColumnSuggestion(dict):
         lines = []
         for c in COLUMNS:
             if c in self.exact:
-                lines.append(f"  ok  {c:<26} (already named {c})")
+                if c in getattr(self, "exact_asym", {}):
+                    lo, hi = self.exact_asym[c]
+                    lines.append(f"  ok  {c:<26} (already named {lo} / {hi})")
+                else:
+                    lines.append(f"  ok  {c:<26} (already named {c})")
             elif c in self:
                 lines.append(f"  ok  {c:<26} <- {self[c]!r}")
             elif c in self.ambiguous:
@@ -283,14 +420,29 @@ def suggest_columns(source) -> ColumnSuggestion:
     """Suggest the columns file for a table: which of its columns hold DECIMA's inputs.
 
     Matches column names ignoring case and punctuation against the usual names (`COLUMN_INFO`): Gaia archive names, `E_X` / `X_ERR`
-    / `X_error` error columns, `*_msigcom` for 2MASS, and so on. When two columns could both be `x`, nothing is guessed: the
-    candidates are in `.ambiguous`. Check the result (units, in particular): `decima.check_inputs`.
+    / `X_error` error columns, `*_msigcom` for 2MASS, and paired lo/hi asymmetric error columns for `teff`, `feh`, `alpha_fe`, `logg`.
+    When two columns could both be `x`, nothing is guessed: the candidates are in `.ambiguous`. Check the result (units, in particular): `decima.check_inputs`.
     """
     t = _load(source)
     names = list(t.colnames)
     out = ColumnSuggestion()
-    out.exact = [c for c in COLUMNS if c in names]
-    taken = set(out.exact)
+    out.exact = []
+    out.exact_asym = {}
+    taken = set()
+    for c in COLUMNS:
+        if c in ASYM_ERROR_COLS:
+            has_sym = c in names
+            has_asym = f"{c}_lo" in names and f"{c}_hi" in names
+            if has_sym and not has_asym:
+                out.exact.append(c)
+                taken.add(c)
+            elif has_asym and not has_sym:
+                out.exact.append(c)
+                out.exact_asym[c] = [f"{c}_lo", f"{c}_hi"]
+                taken.update((f"{c}_lo", f"{c}_hi"))
+        elif c in names:
+            out.exact.append(c)
+            taken.add(c)
     by_norm = {}
     for n in names:
         if n not in taken:
@@ -301,23 +453,34 @@ def suggest_columns(source) -> ColumnSuggestion:
             continue
         cand = [n for a in sorted(_aliases(c)) for n in by_norm.get(a, [])]
         cand = list(dict.fromkeys(cand))
+        if c in ASYM_ERROR_COLS:
+            seen_pairs = set()
+            for a_lo, a_hi in _asym_alias_pairs(c):
+                for n_lo in by_norm.get(a_lo, ()):
+                    for n_hi in by_norm.get(a_hi, ()):
+                        if n_lo != n_hi and (n_lo, n_hi) not in seen_pairs:
+                            seen_pairs.add((n_lo, n_hi))
+                            cand.append([n_lo, n_hi])
         if cand:
             claims[c] = cand
     out.ambiguous = {c: v for c, v in claims.items() if len(v) > 1}
     for c, v in claims.items():
         if len(v) == 1:
             out[c] = v[0]
-    for n in {v for v in out.values()}: # one column claimed by two names: guess neither
-        owners = [c for c, v in out.items() if v == n]
+    owners_by_col = {}
+    for c, v in out.items():
+        for col in _cols_of(v):
+            owners_by_col.setdefault(col, []).append(c)
+    for owners in owners_by_col.values(): # one column claimed by two names: guess neither
         if len(owners) > 1:
             for c in owners:
-                out.ambiguous[c] = [n]
-                del out[c]
+                if c in out:
+                    out.ambiguous[c] = [out.pop(c)]
     have = set(out.exact) | set(out)
     out.missing = [c for c in COLUMNS if COLUMN_INFO[c].group == "required" and c not in have]
     if not ({"ra", "dec"} <= have or {"L", "alpha", "beta"} <= have):
         out.missing += [c for c in ("ra", "dec") if c not in have]
-    used = set(out.exact) | set(out.values())
+    used = set(taken) | {col for v in out.values() for col in _cols_of(v)}
     out.unused = [n for n in names if n not in used]
     unused_norm = {_norm(n): n for n in out.unused}
     out.close = {}
@@ -388,31 +551,60 @@ def check_inputs(source, columns: dict = None, config=None) -> Report:
 
     sug = suggest_columns(t0)
     for k in sorted(set(columns) - set(COLUMNS)):
-        m = _close(k, COLUMNS)
-        rep.errors.append(f"columns file: {k!r} is not one of DECIMA's column names" + (f" (did you mean {m!r}?)" if m else "")
+        hint = _asym_key_hint(k) or (f" (did you mean {m!r}?)" if (m := _close(k, COLUMNS)) else "")
+        rep.errors.append(f"columns file: {k!r} is not one of DECIMA's column names{hint}"
                           + ". The file maps DECIMA's names to yours: {\"teff\": \"YOUR_TEFF\"}")
     valid = {}
     for k, v in columns.items():
         if k not in COLUMNS:
             continue
-        if v in t0.colnames:
-            valid[k] = v
+        if isinstance(v, (list, tuple)):
+            if k not in ASYM_ERROR_COLS:
+                rep.errors.append(f"columns file: {k!r} does not support [lo, hi] asymmetric uncertainties (only {ASYM_ERROR_COLS} do)")
+            elif len(v) != 2 or not all(isinstance(x, str) for x in v):
+                rep.errors.append(f"columns file: {k!r} asymmetric mapping must be a 2-element list [lo_col, hi_col], got {v!r}")
+            else:
+                ok_pair = True
+                for side, col in zip(("lo", "hi"), v):
+                    if col not in t0.colnames:
+                        ok_pair = False
+                        m = _close(col, t0.colnames)
+                        rep.errors.append(f"columns file: {k}[{side}] -> {col!r}, but the table has no column {col!r}" + (f" (did you mean {m!r}?)" if m else ""))
+                if ok_pair:
+                    valid[k] = list(v)
+        elif isinstance(v, str):
+            if v in t0.colnames:
+                valid[k] = v
+            else:
+                m = _close(v, t0.colnames)
+                rep.errors.append(f"columns file: {k} -> {v!r}, but the table has no column {v!r}" + (f" (did you mean {m!r}?)" if m else ""))
         else:
-            m = _close(v, t0.colnames)
-            rep.errors.append(f"columns file: {k} -> {v!r}, but the table has no column {v!r}" + (f" (did you mean {m!r}?)" if m else ""))
+            rep.errors.append(f"columns file: mapping for {k!r} must be a column name string"
+                              + (" or [lo_col, hi_col]" if k in ASYM_ERROR_COLS else "") + f", got {v!r}")
+    if asym_errs := _validate_asym_canonical(t0.colnames, skip=valid):
+        rep.errors.extend(asym_errs)
+        return rep
     tab = read_table(t0, valid)
-    rep.mapping = {c: valid.get(c, c) for c in tab.colnames}
+    rep.mapping = {}
+    for c in COLUMNS:
+        if c in valid:
+            rep.mapping[c] = valid[c]
+        elif c in ASYM_ERROR_COLS and _has_asym(tab, c):
+            rep.mapping[c] = [f"{c}_lo", f"{c}_hi"]
+        elif c in tab.colnames:
+            rep.mapping[c] = c
 
     def hint(c):
         if c in sug:
-            return f"; {sug[c]!r} looks right: add \"{c}\": \"{sug[c]}\" to the columns file (or run `decima columns`)"
+            val_json = f'["{sug[c][0]}", "{sug[c][1]}"]' if isinstance(sug[c], list) else f'"{sug[c]}"'
+            return f"; {sug[c]!r} looks right: add \"{c}\": {val_json} to the columns file (or run `decima columns`)"
         if c in sug.ambiguous:
             return f"; candidates {sug.ambiguous[c]}: pick one"
         if c in sug.close:
             return f"; is it {sug.close[c]!r}? If so add \"{c}\": \"{sug.close[c]}\" to the columns file"
         return ""
     for c in REQUIRED + ("Ks_error",):
-        if c not in tab.colnames:
+        if c not in tab.colnames and not (c in ASYM_ERROR_COLS and _has_asym(tab, c)):
             rep.errors.append(f"required column {c} ({COLUMN_INFO[c].unit or 'no unit'}) is missing{hint(c)}")
     if not ({"ra", "dec"} <= set(tab.colnames) or {"L", "alpha", "beta"} <= set(tab.colnames)):
         miss = [c for c in ("ra", "dec") if c not in tab.colnames]
@@ -448,9 +640,35 @@ def check_inputs(source, columns: dict = None, config=None) -> Report:
         if (a > 30).any():
             rep.warnings.append(f"{b}: {(a > 30).sum()} value(s) > 30 mag; a flag such as 99 for 'not measured'? or a flux, not a magnitude? Use NaN for missing values")
     for k in ("teff", "feh", "alpha_fe", "logg", *BANDS):
-        a = vals(f"{k}_error")
-        if len(a) and (a <= 0).any():
-            rep.warnings.append(f"{k}_error: {(a <= 0).sum()} value(s) <= 0")
+        err_col = f"{k}_error"
+        if k in ASYM_PARAMS and _has_asym(tab, err_col):
+            val_a = _f(tab, k)
+            lo_a, hi_a = _f(tab, f"{err_col}_lo"), _f(tab, f"{err_col}_hi")
+            lo, hi = lo_a[np.isfinite(lo_a)], hi_a[np.isfinite(hi_a)]
+            if len(lo) and (lo < 0).any():
+                rep.warnings.append(f"{err_col}_lo: {(lo < 0).sum()} value(s) < 0; DECIMA expects positive lower offsets (p50 - p16 >= 0)")
+            if len(lo) and (lo == 0).any():
+                rep.warnings.append(f"{err_col}_lo: {(lo == 0).sum()} value(s) == 0")
+            if len(hi) and (hi <= 0).any():
+                rep.warnings.append(f"{err_col}_hi: {(hi <= 0).sum()} value(s) <= 0")
+            both = np.isfinite(val_a) & np.isfinite(lo_a) & np.isfinite(hi_a)
+            if both.any():
+                v, l, h = val_a[both], lo_a[both], hi_a[both]
+                bracket = np.mean((l <= v) & (v <= h)) > 0.8
+                looks_bounds = (
+                    (k == "teff" and np.median(l) > 0.5 * np.median(v) and np.median(h) > 0.5 * np.median(v))
+                    or (k == "logg" and np.median(l) > 0.5 * np.median(v) and bracket)
+                    or (k in ("feh", "alpha_fe") and (l < 0).any() and bracket)
+                )
+                if looks_bounds:
+                    rep.warnings.append(
+                        f"{err_col}: lo/hi look like absolute 16th/84th percentile bounds rather than positive offsets "
+                        f"(use {k} - p16 and p84 - {k})"
+                    )
+        else:
+            a = vals(err_col)
+            if len(a) and (a <= 0).any():
+                rep.warnings.append(f"{err_col}: {(a <= 0).sum()} value(s) <= 0")
     if "id" in tab.colnames:
         ids = np.asarray(tab["id"])
         if len(np.unique(ids)) < len(ids):

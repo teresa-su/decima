@@ -102,10 +102,12 @@ def _did_you_mean(name, options) -> str:
 class StarInputs:
     """Per-star inputs, all with leading dimension n_stars. `ids` is carried through to the output.
 
-    x_obs, x_obs_err   (n, 4)  [Fe/H], [alpha/Fe], log Teff, M_pseudo,K (pseudo absolute magnitude) and their errors (stage 1)
+    x_obs, x_obs_err   (n, 4)  [Fe/H], [alpha/Fe], log Teff, M_pseudo,K (pseudo absolute magnitude) and their errors (or lower offsets when x_obs_err_hi is set) (stage 1)
+    x_obs_err_hi       (n, 4)  optional upper 84th-percentile error offsets on x_obs; None for symmetric errors
     m_obs, m_stds      (n, n_bands) apparent magnitudes and errors, in the order of Config.bands (NaN where missing)
     par_obs, par_error (n,) parallax and error [mas]
-    log_g, log_g_err   (n,) spectroscopic log g and error (used only with Config.use_logg)
+    log_g, log_g_err   (n,) spectroscopic log g and error (or lower offset when log_g_err_hi is set) (used only with Config.use_logg)
+    log_g_err_hi       (n,) optional upper 84th-percentile error offset on log g; None for symmetric errors
     err_missing        (n, n_bands) bool, magnitude present but its error missing (Config.missing_err used)
     L, alpha, beta     (n,) per-star distance-prior (generalised gamma) parameters
     pseudo_mag_inflated (n,) bool, the pseudo absolute magnitude error was inflated by an A_K estimate
@@ -126,18 +128,29 @@ class StarInputs:
     beta: torch.Tensor
     pseudo_mag_inflated: torch.Tensor
     zero_point_applied: torch.Tensor
+    x_obs_err_hi: Optional[torch.Tensor] = None
+    log_g_err_hi: Optional[torch.Tensor] = None
 
     _TENSORS = ("x_obs", "x_obs_err", "m_obs", "m_stds", "par_obs", "par_error", "log_g", "log_g_err",
                 "err_missing", "L", "alpha", "beta", "pseudo_mag_inflated", "zero_point_applied")
+    _OPTIONAL_TENSORS = ("x_obs_err_hi", "log_g_err_hi")
 
     def __len__(self):
         return len(self.ids)
 
     def slice(self, lo: int, hi: int) -> "StarInputs":
-        return StarInputs(ids=self.ids[lo:hi], **{k: getattr(self, k)[lo:hi] for k in self._TENSORS})
+        return StarInputs(
+            ids=self.ids[lo:hi],
+            **{k: getattr(self, k)[lo:hi] for k in self._TENSORS},
+            **{k: (None if getattr(self, k) is None else getattr(self, k)[lo:hi]) for k in self._OPTIONAL_TENSORS},
+        )
 
     def save(self, path):
-        torch.save({"ids": np.asarray(self.ids), **{k: getattr(self, k) for k in self._TENSORS}}, path)
+        data = {"ids": np.asarray(self.ids), **{k: getattr(self, k) for k in self._TENSORS}}
+        for k in self._OPTIONAL_TENSORS:
+            if (v := getattr(self, k)) is not None:
+                data[k] = v
+        torch.save(data, path)
 
     @classmethod
     def load(cls, path) -> "StarInputs":
@@ -162,6 +175,7 @@ def stage1(inputs: StarInputs, models: Models, cfg: Config, seed: int) -> dict:
         npe=models.npe,
         npe_spec=models.npe_spec,
         x_obs_err=inputs.x_obs_err.to(models.device),
+        x_obs_err_hi=inputs.x_obs_err_hi.to(models.device) if inputs.x_obs_err_hi is not None else None,
         x_obs=inputs.x_obs.to(models.device),
         iso_grid=models.iso_grid,
         theta_mapper=models.theta_mapper,
@@ -189,6 +203,7 @@ def stage2(s1: dict, inputs: StarInputs, models: Models, cfg: Config, torch_seed
         par_err=dev(inputs.par_error),
         log_g=dev(inputs.log_g) if cfg.use_logg else None, # None skips the log g term
         log_g_err=dev(inputs.log_g_err) if cfg.use_logg else None,
+        log_g_err_hi=dev(inputs.log_g_err_hi) if (cfg.use_logg and inputs.log_g_err_hi is not None) else None,
         L=dev(inputs.L), alpha=dev(inputs.alpha), beta=dev(inputs.beta),
         iso_grid=models.iso_grid,
         mag_fields=list(cfg.bands),

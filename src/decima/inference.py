@@ -215,6 +215,39 @@ def _cat(parts: list):
 # Stage 1: noise-marginalised NPE draws      #
 # ========================================== #
 
+def _sample_latent_x(
+    x_obs: torch.Tensor,
+    x_obs_err: torch.Tensor,
+    n_latent_x: int,
+    x_obs_err_hi: Optional[torch.Tensor] = None,
+) -> torch.Tensor:
+    """Draw latent observables (n_stars, n_latent_x, n_features) around `x_obs`.
+
+    Symmetric Normal when `x_obs_err_hi` is None; otherwise quantile-matched (equal-weight) split normal using
+    `x_obs_err` for z < 0 and `x_obs_err_hi` for z >= 0.
+    """
+    n_stars, n_features = x_obs.shape
+    z = torch.randn(n_stars, n_latent_x, n_features, device=x_obs_err.device, dtype=x_obs.dtype)
+    if x_obs_err_hi is None:
+        return x_obs.unsqueeze(1) + z * x_obs_err.unsqueeze(1)
+    scale = torch.where(z >= 0, x_obs_err_hi.unsqueeze(1), x_obs_err.unsqueeze(1))
+    return x_obs.unsqueeze(1) + z * scale
+
+
+def _split_normal_log_prob(
+    x: torch.Tensor,
+    loc: torch.Tensor,
+    scale_lo: torch.Tensor,
+    scale_hi: torch.Tensor,
+) -> torch.Tensor:
+    """Log density of the quantile-matched (equal-weight) split normal at `x` around median `loc`.
+
+    Uses `scale_hi` for x >= loc and `scale_lo` for x < loc (each side integrates to 0.5).
+    """
+    scale = torch.where(x >= loc, scale_hi, scale_lo)
+    return -0.5 * ((x - loc) / scale).pow(2) - torch.log(scale) - 0.5 * math.log(2.0 * math.pi)
+
+
 @_tf32()
 def inference_stage1(
         npe: DirectPosterior,
@@ -230,6 +263,7 @@ def inference_stage1(
         ess_warning_threshold: float = 0.1,
         dtype: Optional[torch.dtype] = None,
         mixture_alpha: float = 0.1,
+        x_obs_err_hi: Optional[torch.Tensor] = None,
     ) -> dict[str, torch.Tensor]:
     """
     Stage 1: weighted draws of theta for each star, marginalised over the noise on the context.
@@ -239,7 +273,8 @@ def inference_stage1(
     npe, npe_spec : DirectPosterior
         q(theta | x), conditioned on x = (s, M_pseudo,K), and q(theta | s), conditioned on s.
     x_obs, x_obs_err : torch.Tensor, (n_stars, 4) or (4,)
-        Observed context and its 1-sigma errors; a single row of errors is used for every star.
+        Observed context and its 1-sigma errors (or lower 16th-percentile offsets when `x_obs_err_hi` is given); a
+        single row of errors is used for every star.
     iso_grid : IsochroneGrid
         Flags off-grid draws (a TorchIsochroneGrid keeps the lookup on the GPU).
     theta_mapper : ThetaTransformer
@@ -256,6 +291,9 @@ def inference_stage1(
         Run in this precision (the flows are cast for the call and restored after). None = the flows' own dtype.
     mixture_alpha : float
         Fraction of each latent observable's draws from q(theta | x_i); the rest come from q(theta | s_i).
+    x_obs_err_hi : torch.Tensor, (n_stars, 4) or (4,), optional
+        Upper 84th-percentile error offsets for asymmetric (quantile-matched split normal) latent sampling. None uses
+        a symmetric Normal with `x_obs_err`.
 
     Returns
     -------
@@ -274,18 +312,20 @@ def inference_stage1(
                 if model is not None:
                     stack.enter_context(_module_dtype(_estimator(model), dtype))
             return inference_stage1(npe, npe_spec, x_obs, x_obs_err, iso_grid, theta_mapper, n_latent_x, n_theta,
-                                    seed, prior_spec, ess_warning_threshold, mixture_alpha=mixture_alpha)
+                                    seed, prior_spec, ess_warning_threshold, mixture_alpha=mixture_alpha,
+                                    x_obs_err_hi=x_obs_err_hi)
 
     torch.manual_seed(seed)
     dtype = _model_dtype(npe)
     x_obs, x_obs_err = torch.atleast_2d(x_obs.to(dtype)), torch.atleast_2d(x_obs_err.to(dtype))
+    if x_obs_err_hi is not None:
+        x_obs_err_hi = torch.atleast_2d(x_obs_err_hi.to(dtype))
     n_stars, n_features = x_obs.shape
     n_draws = n_latent_x * n_theta
     device = x_obs_err.device
 
-    # Latent observables x_i ~ N(x_obs, sigma_x), each weighted by q(s_i)
-    x_i = x_obs.unsqueeze(1) + torch.randn(n_stars, n_latent_x, n_features, device=device, dtype=dtype) \
-        * x_obs_err.unsqueeze(1)
+    # Latent observables x_i around x_obs (symmetric Normal or quantile-matched split normal), weighted by q(s_i)
+    x_i = _sample_latent_x(x_obs, x_obs_err, n_latent_x, x_obs_err_hi)
     s_i = x_i[..., :_N_S]
     if prior_spec is None:
         warnings.warn("No prior_spec: the latent observables are weighted flat, i.e. q(s) is taken to be uniform.")
@@ -359,19 +399,23 @@ def inference_stage1(
 
 def inference_stage1_chunks(npe, npe_spec, x_obs, x_obs_err, iso_grid, theta_mapper, chunk_size: int = 250000,
                             n_latent_x: int = 800, n_theta: int = 10, seed: int = 22, prior_spec=None,
-                            dtype: Optional[torch.dtype] = None, mixture_alpha: float = 0.1) -> dict[str, torch.Tensor]:
+                            dtype: Optional[torch.dtype] = None, mixture_alpha: float = 0.1,
+                            x_obs_err_hi: Optional[torch.Tensor] = None) -> dict[str, torch.Tensor]:
     """`inference_stage1` in chunks of at most `chunk_size` draws, to bound memory.
 
     The chunk starting at star i is seeded `seed + i`. Other parameters and the output are those of `inference_stage1`.
     """
     x_obs, x_obs_err = torch.atleast_2d(x_obs), torch.atleast_2d(x_obs_err)
+    if x_obs_err_hi is not None:
+        x_obs_err_hi = torch.atleast_2d(x_obs_err_hi)
     n_stars = x_obs.shape[0]
     step = max(1, chunk_size // (n_latent_x * n_theta))
     log.info(f"Processing {step} stars per chunk to stay under {chunk_size} samples.")
     return _cat([
         inference_stage1(npe, npe_spec, x_obs[i:i + step], x_obs_err[i:i + step] if len(x_obs_err) == n_stars else x_obs_err,
                          iso_grid, theta_mapper, n_latent_x, n_theta, seed + i, prior_spec, dtype=dtype,
-                         mixture_alpha=mixture_alpha)
+                         mixture_alpha=mixture_alpha,
+                         x_obs_err_hi=None if x_obs_err_hi is None else (x_obs_err_hi[i:i + step] if len(x_obs_err_hi) == n_stars else x_obs_err_hi))
         for i in range(0, n_stars, step)
     ])
 
@@ -478,6 +522,7 @@ def inference_stage2(
     return_diagnostics: bool = False,
     return_terms: bool = False,
     dtype: Optional[torch.dtype] = None,
+    log_g_err_hi: Optional[torch.Tensor] = None,
 ):
     """
     Stage 2: importance resampling of the stage-1 draws with the photometry and parallax (see the module docstring).
@@ -501,7 +546,8 @@ def inference_stage2(
     extinction_law : ExtinctionLaw
         Supplies R_b (`decima.extinction`).
     log_g, log_g_err : torch.Tensor, (n_stars,), optional
-        Spectroscopic log g and error. None skips the term; a star with NaN gets no term.
+        Spectroscopic log g and error (or lower 16th-percentile offset when `log_g_err_hi` is given). None skips the
+        term; a star with NaN or non-positive error gets no term.
     imf_prior : bool
         Include the IMF prior on theta (the grid's ln_dm_dEEP_prior column).
     parallax_snr_min : float
@@ -510,6 +556,9 @@ def inference_stage2(
         Append a diagnostics dict to the outputs; with `return_terms` it holds every per-draw log-weight term.
     dtype : torch.dtype, optional
         Run the stage in this precision. None = float32, with the (mu, E) fit in float64.
+    log_g_err_hi : torch.Tensor, (n_stars,), optional
+        Upper 84th-percentile error offset on log g for the quantile-matched split normal likelihood. None uses a
+        symmetric Normal with `log_g_err`.
 
     Returns
     -------
@@ -527,8 +576,8 @@ def inference_stage2(
     if dtype is not None:
         cast = lambda t: None if t is None else t.to(dtype)
         theta, log_q_theta_x, log_q_theta_s, log_q_s = map(cast, (theta, log_q_theta_x, log_q_theta_s, log_q_s))
-        m_obs, m_err, par_obs, par_err, log_g, log_g_err, L, alpha, beta = map(
-            cast, (m_obs, m_err, par_obs, par_err, log_g, log_g_err, L, alpha, beta))
+        m_obs, m_err, par_obs, par_err, log_g, log_g_err, log_g_err_hi, L, alpha, beta = map(
+            cast, (m_obs, m_err, par_obs, par_err, log_g, log_g_err, log_g_err_hi, L, alpha, beta))
     dist_prior = bailer_jones(L[:, None], alpha[:, None], beta[:, None])
 
     n_stars, n_draws, _ = theta.shape
@@ -594,9 +643,19 @@ def inference_stage2(
 
     log_L_logg = 0.0
     if use_logg:
-        logg_ok = torch.isfinite(log_g) & torch.isfinite(log_g_err) & (log_g_err > 0)
-        log_L_logg = Normal(iso["log_g"].view(shape).to(fit_dtype), log_g_err.unsqueeze(-1).clamp(min=1e-6)
-                            ).log_prob(log_g.unsqueeze(-1))
+        if log_g_err_hi is None:
+            logg_ok = torch.isfinite(log_g) & torch.isfinite(log_g_err) & (log_g_err > 0)
+            log_L_logg = Normal(iso["log_g"].view(shape).to(fit_dtype), log_g_err.unsqueeze(-1).clamp(min=1e-6)
+                                ).log_prob(log_g.unsqueeze(-1))
+        else:
+            logg_ok = (torch.isfinite(log_g) & torch.isfinite(log_g_err) & torch.isfinite(log_g_err_hi)
+                       & (log_g_err > 0) & (log_g_err_hi > 0))
+            log_L_logg = _split_normal_log_prob(
+                iso["log_g"].view(shape).to(fit_dtype),
+                log_g.unsqueeze(-1),
+                log_g_err.unsqueeze(-1).clamp(min=1e-6),
+                log_g_err_hi.unsqueeze(-1).clamp(min=1e-6),
+            )
         log_L_logg = torch.where(logg_ok.unsqueeze(-1), log_L_logg, 0.0)
 
     # NaN off the grid -> -inf weight below
@@ -653,7 +712,8 @@ def inference_stage2(
 
 
 def inference_stage2_chunks(stage1, m_obs, m_err, par_obs, par_err, L, alpha, beta, iso_grid, mag_fields,
-                            extinction_law, chunk_size: int = 6_000_000, log_g=None, log_g_err=None, **kwargs):
+                            extinction_law, chunk_size: int = 6_000_000, log_g=None, log_g_err=None,
+                            log_g_err_hi=None, **kwargs):
     """`inference_stage2` in chunks of at most `chunk_size` draws (about 1000 stars at 6000 draws), to bound memory.
 
     `kwargs` go to `inference_stage2`; per-star arguments are sliced with the stars. Same output as `inference_stage2`.
@@ -667,7 +727,8 @@ def inference_stage2_chunks(stage1, m_obs, m_err, par_obs, par_err, L, alpha, be
         results.append(inference_stage2(
             {k: stage1[k][sl] for k in ("theta", "log_q_theta_x", "log_q_theta_s", "log_q_s")},
             m_obs[sl], m_err[sl], par_obs[sl], par_err[sl], L[sl], alpha[sl], beta[sl], iso_grid, mag_fields,
-            extinction_law, log_g=per_star(log_g, sl), log_g_err=per_star(log_g_err, sl), **kwargs,
+            extinction_law, log_g=per_star(log_g, sl), log_g_err=per_star(log_g_err, sl),
+            log_g_err_hi=per_star(log_g_err_hi, sl), **kwargs,
         ))
     outputs = tuple(_cat([r[0][i] for r in results]) for i in range(len(results[0][0])))
     return outputs, torch.cat([r[1] for r in results])
